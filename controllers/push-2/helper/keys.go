@@ -10,6 +10,10 @@ package main
 // To the MPC this is a keyboard like any other, so its notes go to the current track as they
 // are. The MPC's Pad Perform (which changes what the MPC's own pads play) has no say in them.
 //
+// Hearing the pads also tells this program what is being played, in any layout: the display
+// names the notes (or the drum pads) that are held, and for a moment after they are let go
+// (heard, below; render.go draws them).
+//
 // The script uses the keyboard only while it knows it is there: every two seconds, while the
 // keyboard is listening to the Push, the time is written to a file in the MPC's memory-only
 // /tmp (keyboardFile). Without a fresh time there the script plays the keys through the MPC's
@@ -20,6 +24,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 )
@@ -32,6 +37,7 @@ const (
 	keyboardFile      = "/tmp/push2-keys.lua"
 	keyboardEvery     = 2 * time.Second // how often the Push is looked for and the time written
 	keyboardRetry     = 10 * time.Second
+	heardFor          = 1500 * time.Millisecond // how long what was played stays named after it is let go
 )
 
 // Play is what the keyboard is to play, from the script's state.
@@ -61,10 +67,25 @@ type keymap struct {
 	playing  bool
 	held     [padCount]int // the note each pad sounds, -1 while it is up
 	sounding [128]int      // how many held pads sound each note
+
+	// For the display, whatever the pads play: which are down, and which have been since none
+	// was (a chord let go a finger at a time is still that chord).
+	down   [padCount]bool
+	count  int              // how many are down
+	recent []int            // pads pressed since none was down
+	upAt   time.Time        // when the last one came up
+	now    func() time.Time // the clock (a test has its own)
+}
+
+// heard is what the display names: the pads that are down, or, for a moment after the last has
+// come up, the ones that were.
+type heard struct {
+	pads []int // from the bottom left, 0 to 63, lowest first
+	held bool  // down now
 }
 
 func newKeymap() *keymap {
-	k := &keymap{}
+	k := &keymap{now: time.Now}
 	for i := range k.held {
 		k.held[i] = -1
 	}
@@ -96,6 +117,7 @@ func (k *keymap) handle(m midiMsg, send func(midiMsg)) {
 	if pad < 0 || pad >= padCount {
 		return // an encoder's or the touch strip's touch
 	}
+	k.touch(pad, m.kind == noteOn && m.value > 0)
 	k.release(pad, send) // a note-off; or a second note-on, whose first never ended
 	if m.kind != noteOn || m.value == 0 || !k.playing || k.notes[pad] < 0 {
 		return
@@ -125,7 +147,46 @@ func (k *keymap) release(pad int, send func(midiMsg)) {
 func (k *keymap) releaseAll(send func(midiMsg)) {
 	for pad := range k.held {
 		k.release(pad, send)
+		k.touch(pad, false)
 	}
+}
+
+// touch notes that a pad went down or came up, for the display.
+func (k *keymap) touch(pad int, down bool) {
+	if down == k.down[pad] {
+		return
+	}
+	k.down[pad] = down
+	if !down {
+		if k.count--; k.count == 0 {
+			k.upAt = k.now()
+		}
+		return
+	}
+	if k.count == 0 {
+		k.recent = k.recent[:0]
+	}
+	k.count++
+	if !slices.Contains(k.recent, pad) {
+		k.recent = append(k.recent, pad)
+	}
+}
+
+// heardNow is what the display is to name at this moment.
+func (k *keymap) heardNow() heard {
+	var h heard
+	switch {
+	case k.count > 0:
+		h.held = true
+		for pad, down := range k.down {
+			if down {
+				h.pads = append(h.pads, pad)
+			}
+		}
+	case len(k.recent) > 0 && k.now().Sub(k.upAt) < heardFor:
+		h.pads = slices.Sorted(slices.Values(k.recent))
+	}
+	return h
 }
 
 // midiPort is the keyboard's connection to the MPC's MIDI (seq_linux.go).
@@ -271,6 +332,13 @@ func (k *keyboard) watch(port midiPort, gone <-chan error) {
 			return
 		}
 	}
+}
+
+// heard is what is being played on the Push, for the display.
+func (k *keyboard) heard() heard {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.keys.heardNow()
 }
 
 // set takes a new state from the script.

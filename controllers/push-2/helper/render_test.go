@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -151,5 +152,79 @@ func TestFit(t *testing.T) {
 		if st.fit("Bass", 100) != "Bass" {
 			t.Errorf("%s: a short name must be left alone", th.ID)
 		}
+	}
+}
+
+func TestPlayedNames(t *testing.T) {
+	keys, err := readState("testdata/keys.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys.Play == nil {
+		keys.Play = &Play{Notes: make([]int, padCount)}
+		for i := range keys.Play.Notes {
+			keys.Play.Notes[i] = 36 + i%8 + 5*(i/8) // chromatic, rows a fourth apart
+		}
+	}
+	keys.Play.Notes[63] = -1
+	keys.Play.Notes[5] = 41 // the same note as pad 8: named once
+	if got := playedNames(keys, []int{0, 4, 5, 7, 8, 13, 63}); !reflect.DeepEqual(got, []string{"C1", "E1", "F1", "G1", "B♭1"}) {
+		t.Errorf("keys: the note of each pad, lowest first, and none for a pad without one: %v", got)
+	}
+	noKeyboard := *keys
+	noKeyboard.Play = nil
+	if got := playedNames(&noKeyboard, []int{0}); got != nil {
+		t.Errorf("keys the helper doesn't play are not named: %v", got)
+	}
+
+	bank := 2
+	drum := &State{Version: 1, Alive: true, Pads: "drum", Bank: &bank}
+	if got := playedNames(drum, []int{0, 3, 8, 27, 4, 32}); !reflect.DeepEqual(got, []string{"C01", "C04", "C05", "C16"}) {
+		t.Errorf("drum pads: the sixteen at the bottom left, by the MPC's names: %v", got)
+	}
+	drum.Bank = nil
+	if got := playedNames(drum, []int{1}); !reflect.DeepEqual(got, []string{"02"}) {
+		t.Errorf("without a bank, the number: %v", got)
+	}
+	if got := playedNames(&State{Version: 1, Alive: true, Pads: "clip"}, []int{0, 1}); got != nil {
+		t.Errorf("Session: nothing is named: %v", got)
+	}
+	if got := playedNames(nil, []int{0}); got != nil {
+		t.Errorf("no state: %v", got)
+	}
+}
+
+// What is played is drawn in place of what the pads are, and brighter while it is held.
+func TestPlayedIsDrawn(t *testing.T) {
+	state, err := readState("testdata/volume.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { playedNow = Played{} }()
+	look := themeByID("studio")
+	plain := render(state, look)
+	playedNow = Played{Names: []string{"C1", "E1"}, Held: true}
+	held := render(state, look)
+	playedNow.Held = false
+	after := render(state, look)
+	differs := func(a, b *image.RGBA, x0, y0, x1, y1 int) bool {
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	corner := [4]int{7 * columnWidth, 15, displayWidth, 30}
+	if !differs(plain, held, corner[0], corner[1], corner[2], corner[3]) {
+		t.Error("the notes are not drawn under the tempo")
+	}
+	if !differs(held, after, corner[0], corner[1], corner[2], corner[3]) {
+		t.Error("held and let go look the same")
+	}
+	if differs(plain, held, 0, 0, 7*columnWidth, displayHeight) || differs(plain, held, 0, 31, displayWidth, displayHeight) {
+		t.Error("something else changed")
 	}
 }

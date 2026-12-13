@@ -345,7 +345,13 @@ The help text also names things a script does **not** get: those are marked.
   `GetTimeDivision()` / `SetTimeDivision(text)`, `GetStrength`, `GetWindow`, `GetShift`
   and their setters beside `Enabled`. `mpc.sequencer` has `JumpToBeginning`, `JumpToEnd`,
   `JumpByBar(deltaBars)`, `JumpByBeat`, `BarBack`, `BarForward`, `Locate`,
-  `GetCountInEnable()` / `SetCountInEnable()`, `PlayheadPosition`.
+  `GetCountInEnable()` / `SetCountInEnable()`, `PlayheadPosition`. `GetCountInEnable()`
+  returns a boolean (`true` on an MPC Live III, 2026-12-12, in under a millisecond);
+  `SetCountInEnable(on)` is "Sets the recording count-in on/off" by its help text and
+  has not been called yet (the Push 2 script does on Shift + Metronome). There is no
+  property for the count-in to listen to: `CountInEnabled` is among the recorder
+  properties the help text lists, but neither `mpc.sequencer` nor `recorderProperties`
+  has it.
   `mpc.sequencer.recorderProperties` has only `EnablePunchIn`, `SetPunchInStartBBP` and
   `SetPunchInEndBBP`. **Not there:** `FixedLengthRecording` and the rest of the "sequence
   recorder properties" the help text lists (`RecordTo`, `RecordAtLoopStart`…), and the
@@ -362,14 +368,17 @@ The help text also names things a script does **not** get: those are marked.
   `Next()` / `Previous()` for the current track itself; `mpc.tracks` has `CreateTrack`,
   `Remove` and getters and setters by track name. (`mpc.engine` has `Quit`: not for a
   controller script.) Nothing was found that lists the MPC's files,
-  plugins or sounds, and nothing that puts a plugin or an effect on a track: `mpc.tracks`
-  and the track objects were listed in full. The next section is the way round that.
+  plugins or sounds: `mpc.tracks` and the track objects were listed in full. But
+  `mpc.project.Load` does put a plugin on a track, given one of the plugin's preset
+  files: see the next section.
 
 ### Working the MPC's own screen (MPC XL, 2026-12-10)
 
 Tried one call at a time from a console in the Push 2 script (a file of Lua beside the
-script, read by the script's timer and run inside the MPC software; in the probe build
-only), with screenshots between the calls.
+script, read by the script's timer about once a second and run inside the MPC software,
+what it returned going to the journal), with screenshots between the calls. The console
+was in the script's test builds from 2026-12-10 to 2026-12-12 only: the script as it is
+now reads no such file.
 
 - **Touches.** `mpc.tui.MouseDown(x, y)` then `MouseUp(x, y)` is a tap on the
   touchscreen, in pixels of the upright 1280 × 800 screen. A tap at (340, 484) on the
@@ -386,7 +395,8 @@ only), with screenshots between the calls.
 - **What is open.** `mpc.engineMode.CurrentPopup` reads `No Popup`, `New Plugin` (the
   list of plugins) or, for instance, `Insert Effect Parameter Edit`. `CurrentMode`
   changes at once on `RequestModeChange`.
-- **The list of plugins.** With the PLUGIN field in focus, `dataDial.Press()` opens the
+- **The list of plugins** (how the Push 2 script chose a plugin until 2026-12-11; it no
+  longer does). With the PLUGIN field in focus, `dataDial.Press()` opens the
   MPC's list (`CurrentPopup` = `New Plugin`), `dataDial.Twist` moves through it,
   `fKey5.Press()` is SELECT and `fKey4.Press()` is CLOSE. The whole opening (make the
   track, `RequestModeChange("Main Mode")`, the tap, the dial press) can be sent in one
@@ -411,19 +421,219 @@ only), with screenshots between the calls.
   Push 2 script: nine steps, the index and the names following each); `PrevPluginPreset()`
   has not been called yet.
 - **Nothing answers for itself.** Every `Help()` returned nil and printed nothing.
-- **The names in the list** are nowhere in the API. They can be read off the screen from
-  outside the MPC software, through the display driver:
-  [push-2-display.md](push-2-display.md#the-mpcs-screen-on-the-push).
+- **`mpc.project.Load(path)` with a plugin's preset file puts that plugin on the current
+  track** (MPC Live III, 2026-12-11, from the same console). With a plugin track current
+  whose plugin was Fabric XL, `Load("/synths/Synths/AIR Music Technology - MPC - Hype/Presets/0000-Almighty.xpl")`
+  returned `true`; a moment later the MPC's Main screen named the plugin Hype, and the
+  track's preset list was Hype's. The same with a plugin from a plugged-in drive
+  (`/media/<drive>/Synths/Native Instruments - Qubiq - Nacht/Presets/000-King Kobra.xpl`):
+  the track's plugin was Nacht and its preset "King Kobra", preset number 0. No window
+  opened on the MPC either time. After the Hype file the track's preset read
+  `14 Dyno Supersaw`, not the file's own name: the MPC names the preset its state
+  matches. `mpc.project` in full, as listed that day: `Load`, `LoadSequence`,
+  `LoadTrack`, `New`, `Save`, `SaveTrack`, `SaveTrackFXRack`,
+  `ImportMpc2ProjectToClips`, `ImportMpc2ProjectToSequences`, `BPM` (`GetBPM`,
+  `SetBPM`) and the global automation filter. **`Load` takes any file**, a project
+  among them by its help text ("Loads a file at the given path"), so a script must
+  check what it hands over: the Push 2 script only ever passes a path that ends in one
+  of the kinds it knows, never a project. For samples and track files see
+  [Loading a file](#loading-a-file-mpc-live-iii-2026-12-11). Not tried: `Load` with a
+  project, with a window open on the MPC, a preset on a track that isn't a plugin track,
+  or a plugin that isn't activated.
+- **The names in the list** are nowhere in the API, but they are on the MPC's disk: each
+  plugin is a folder of preset files (`.xpl`, XML that names the plugin, its maker and
+  whether it is an instrument). A program beside the MPC software can list them:
+  [push-2-display.md](push-2-display.md#the-list-of-instruments). They can also be read
+  off the screen through the display driver, which is how the Push 2 did it at first
+  ([push-2-display.md](push-2-display.md#no-picture-of-the-mpcs-screen)); it no longer
+  does.
+- **Track files** (`Factory Tracks/*.xtd`, `.xty`; also `.xtp`, `.xtk`, `.xtm`, `.xta`
+  by the program's own lists of file types) are gzipped text: a few header lines
+  (`ACVS`, a version, `SerialisableTrackData`, `json`) and then JSON. Not used here.
 - **Third-party plugins** (not Akai's own) are also named in
   `/data/Settings/MPC/MPC.settings`, under `pluginList-arm-64bit`, with their maker and
   whether each is an instrument. The built-in ones are not in that file, and a script
   can't read it anyway.
 
+### Loading a file (MPC Live III, 2026-12-11)
+
+From the same console, on a project with no clips, with a plugin track current:
+
+- **A sample.** `mpc.project.Load("<…>/Trap-Kick-Kick.wav")` returned `true`, the sample
+  was in the project's samples (`mpc.samples.GetSampleNames()`), and the MPC's screen
+  said "Loaded Trap-Kick-Kick". With a plugin track current it is not put on a pad.
+  **With a drum track current it is**: see
+  [A sample onto a pad, and hearing it](#a-sample-onto-a-pad-and-hearing-it-mpc-live-iii-2026-12-12).
+  `mpc.samples.AddSample(path)` ("Add a sample to the pool") only adds it to the
+  project's samples, on either kind of track, and returns nothing.
+- **No function names a pad's sample** (looked for on an MPC Live III, 2026-12-12).
+  `mpc.samples` has `AddSample`, `GetSampleMetadata`, `GetSampleNames`, `RemoveAll` and
+  `RemoveSample` and nothing else; a pad (`mpc.controlSurface.pads[i]`) has only its
+  `Colour`; and no function in the program's help text names a pad's or a layer's
+  sample. (The sample of a layer is a parameter of the track's instrument, which the
+  program calls `kLayer1Sample`; no script function sets a parameter by such a name.)
+  What does put a sample on a pad is `project.Load` on a drum track (below).
+- **A file that isn't there.** `mpc.samples.AddSample("<…>/no-such-file.wav")` raised
+  nothing and returned nothing, and **the MPC opened a window**, "Command failed: Load
+  Sample failed", with an OK button (`CurrentPopup` read `MPC Question`). So a load can
+  leave a window on the MPC's screen that only a press there, or
+  `mpc.ui.popups.PushButton("OK")`, takes away.
+- **A track file.** `mpc.project.Load("/usr/share/Akai/SME0/Factory Tracks/Trap-Kit-Default.xtd")`
+  returned `true` and **replaced the current track's instrument**: the track "Plugin
+  001", a plugin track, became "Trap-Kit-Default", a drum track, in the same place (the
+  number of tracks stayed 2), with the kit's eleven samples added to the project. A
+  progress window showed while the samples loaded and went away by itself. Nothing asked
+  first. Whether Undo takes it back was not tried.
+- **By their help text, not tried:** `mpc.project.LoadTrack(filepath, loadClips,
+  loadArrange)` ("Load xtk file at filepath, with clips and/or arrange data"),
+  `LoadSequence(filepath, loadProgram, replaceProject)` ("Load a sxq file. Flags
+  determine if this will load an associated program and whether the load will replace
+  the existing project"), `mpc.samples.RemoveSample`, `GetSampleMetadata(name)`.
+- `mpc.samples.GetSampleNames()` returns a list that is read by number, from 1, with
+  `#`; `pairs` gives nothing.
+- `mpc.ui.popups` has `CloseCurrentPopup`, `GetButtons`, `PushButton`, `ShowInfoPopup`.
+  `GetButtons()` for that window was the one name `OK`, and `PushButton("OK")` closed it.
+- `mpc.commandManager` has `Undo`, `Redo`, `CanUndo`, `CanRedo`, `NumCommands`,
+  `UndoToIndex` and `Reset`. Only `CanUndo()` and `CanRedo()` were called.
+- Nothing plays a file: no audition or preview was found in the API or in the program's
+  help text (looked for again on 2026-12-12: the only audition there is the MPC
+  Browser's own, with its settings `SampleFileAuditionAutoPlay` and so on). A program
+  beside the MPC software can't play one either: the MPC Live III has one sound device
+  with one playback stream (`/proc/asound/pcm`: `00-00: USB Audio : playback 1`), and
+  the MPC software holds it. There is no sound server and no second device to play
+  through. A sample can be heard all the same, by putting it on a drum pad and pressing
+  the pad: see the next section.
+
+### A sample onto a pad, and hearing it (MPC Live III, 2026-12-12)
+
+Tried one call at a time from the test console, on a new project with a drum track
+current and factory samples, with pictures of the MPC's screen between the calls (read
+from its display driver). This is what the Push 2's Preview is built on.
+
+- **`mpc.project.Load(<a sample>)` on a drum track puts the sample on the pad that was
+  hit last**, in place of what was there. The MPC's screen says "Loaded Trap-Snares-Snare
+  onto Pad A01". What was on the pad leaves the project's samples if no other pad plays
+  it. The call took about 350 ms, for a 13 000-sample kick as for a 3.4 s loop, and the
+  MPC's screen waits meanwhile.
+- **`pads.LastHitPad()` is that pad**, counted from 1 through all four banks (after a
+  press of pad 3 in bank B it read 19, and the load went to B03). It is an integer.
+- **`pads.Press(pad, velocity)` sounds a pad of the current bank** (pad 1 to 16,
+  velocity 0 to 1): `IsPressed` then reads true, `Velocity` 0.8, `LightBrightness` 0.90,
+  the MPC's meters move and the playhead runs through the pad's waveform on the Main
+  screen. `Press(pad)` without a velocity does nothing that could be seen, and neither
+  did `Tap(pad)`. `Release(pad)` lets go; a drum pad's sample plays on to its end.
+- **`mpc.commandManager.Undo()` takes the load back** (5 ms; the MPC's screen says
+  "Undo: Load Sample"): the pad has its earlier sample, or none, and the project's
+  samples are as before. `NumCommands()` is the length of the whole history, undone
+  commands included, so it does not go down after an undo; a new command takes the
+  place of what could be redone. After a load, `NumCommands()` is one more than the
+  commands still done and `CanRedo()` is false.
+- **Undoing the load of a sample the project already had takes it out of the project.**
+  With a sample on pad A06, the same file was loaded onto B03 and that load undone:
+  the sample was gone from `GetSampleNames()`, though A06 was still lit as a pad with a
+  sound. So a load that is to be undone must never be of a sample that is already
+  there.
+- **A sounding sample is not cut by the undo**, nor by `mpc.tracks.TrackAllNotesOff(<the
+  track's name>)` (the playhead and the meters went on). `mpc.controlSurface.stop.DoublePress()`
+  with the MPC stopped does cut it: the playhead and the track's meter were gone in the
+  next picture. (Stop pressed twice silences everything on an MPC.)
+- **`AddSample` is a command too** (`NumCommands()` went from 4 to 5), so adding a
+  sample and removing it again leaves two entries in the history. `RemoveSample(name)`
+  returned `true`.
+- **The Sample Edit screen** (`RequestModeChange("Sample Edit")`) shows the sample that
+  was loaded last with `Load`, not one added with `AddSample`. There, in its Trim view,
+  `pads.Press(10, 0.8)` plays the sample from its start (the playhead crossed the
+  waveform), and it played on after the release. Not used: it takes over the MPC's
+  screen, and on a drum track the load has put the sample on a pad anyway.
+- Not tried: `Load` with a keygroup, audio or MIDI track current; a pad whose sample
+  plays only while it is held; `Press` while the MPC records (it would be expected to
+  record the hit).
+
+### The MPC's pads, and what they tell a script (MPC Live III, 2026-12-11)
+
+Looked at to find out whether a script can show the notes a sequence is playing. For
+sixteen drum pads it can, mostly, at a price to the MPC's own screen; for 64 keys it
+can't.
+
+- `mpc.controlSurface.pads` has, beside the sixteen pads' `Colour` and `CurrentBank`:
+  `Tap`, `Press`, `Release`, `IsPressed`, `Velocity` (a pad 1–16 of the current bank) and
+  `TapVirtual`, `PressVirtual`, `ReleaseVirtual`, `IsPressedVirtual`, `VelocityVirtual`,
+  `LightRGBColor`, `LightBrightness` (a pad 1–64), `IsPadVisible`, `EnsurePadVisible`,
+  `LastHitPad`, `ReleaseAll`, and `pads.virtual[i].Colour`. The help text: "Return RGB
+  color hex string of pad 1 - 64", "Return float brightness (between 0 and 1) of pad
+  1 - 64", "Return true if pad 1 - 64 is pressed".
+- `LightRGBColor(i)` counts from 1 and returns text such as `{ff0000}`; pad 1 was the
+  colour that `pads[0].Colour` gave. `LightBrightness` read 1.00 for every pad of a
+  plugin track, 0.50 and 0.03 for pads of a drum track (0.03 where a pad had no sample).
+- **Each of these calls takes about 3 ms**: 64 calls took 186 ms, for every one of
+  `LightRGBColor`, `LightBrightness`, `VelocityVirtual`, `IsPressedVirtual` and
+  `LastHitPad`. That is the length of one audio buffer, so each call seems to wait for
+  the audio engine. Reading a property (`pads[i].Colour.value`, sixteen of them) took
+  under a millisecond. A watch that asked for all 64 pads' lights each time took three
+  quarters of a second a look, and was stopped.
+- **`LightBrightness` follows what a sequence plays on a drum track.** Watched while a
+  drum sequence played (bank A): a pad rose from its resting 0.50 to between 0.57 and
+  0.91 for as long as it sounded, then went back. The level differs from hit to hit of
+  the same pad (0.57, 0.65), so it seems to follow the velocity. A hit lasted **35 to
+  100 ms**. `LastHitPad()` did not change during playback; it changed while the Push's
+  keys were played (it read 97, then 48). `Colour` has listeners but does not change on
+  a hit (seen earlier on the MPC XL). A plugin track's playback was not watched (its
+  pads rest at 1.00).
+- **A script runs on the MPC program's main thread**, the one its screen is drawn from.
+  While a watch asked for sixteen pads' lights over and over (about 80% of the time
+  spent in the calls), the program's "JUCE Timer" thread woke about a third as often;
+  the audio threads were not affected. So every call is time the MPC's screen waits.
+- **What asking costs, and what it catches** (a pattern of six pads, twelve hits to a
+  loop of 7.6 s; the calls took 1.9 to 2.9 ms each):
+
+  | Asked | Time in the calls | Hits seen |
+  |---|---|---|
+  | all 16 pads, over and over | 80% | 10 and 11 of 11 |
+  | 4 pads every 18 ms, 3 of them pads lit lately | 58% | 12 of 12 from the fourth loop |
+  | 4 pads every 28 ms, 3 of them pads lit lately, pads without a sound seldom | 30% | 9 to 11 of 12 |
+  | 3 pads every 23 ms, 2 of them pads lit lately | 33% | about 6 of 12, two pads never |
+
+  With the third (what the Push 2 script does) the "JUCE Timer" thread woke 428 times a
+  second in place of 629. The hits that were missed were the shortest.
+- Nothing else was found that tells of a played note: `mpc.sequencer.PlayheadPosition`
+  gives where the sequence is, not what is there.
+
+### A track's MIDI output (MPC Live III, 2026-12-11)
+
+Tried as a way to hear the notes a sequence plays on a keys track: have the track send
+them to a MIDI port of the helper's. It doesn't work for an instrument track.
+
+- **The MPC takes a port of another program as a MIDI output at once.** A test program
+  made a port other programs can send to (write and subscribe-write, the same types as
+  the helper's "Keys" port); the MPC software connected to it within a second and named
+  it "Push 2 Hear In". In `MPC.settings` (`MidiDevices.Table`) every MIDI device has a
+  `track` switch, and `MidiDevices.AutoEnableForTracks` was 1.
+- `mpc.tracks.GetTrackOutputPort(trackName)` / `SetTrackOutputPort(trackName, number)`,
+  and the same for `OutputChannel`, `InputPort`, `InputChannel`, `MonitorState`, exist
+  (the track objects have no such properties). On a keygroup track they read 2147483637
+  (the output port), 16 (channel), 2147483645 (input port), 0, 2. The setter takes any
+  number and reads it back.
+- **But on a keygroup track the number does nothing.** With a sequence playing, the
+  output port was set to 0 to 14 for two seconds each: no note reached the test port.
+  The MPC's Track View showed `<none>` for every number.
+- **An instrument track's MIDI goes only to another track.** That `<none>` field of Track
+  View (under the audio output, on drum and keygroup tracks) opens a list headed "MIDI
+  DESTINATION", and the list held `<none>` and the project's other tracks, no ports.
+- Not tried: a MIDI track with the helper's port as its output, and the keys track's
+  MIDI destination set to it. That would put a track of the Push's into every project
+  and take up each track's one MIDI destination.
+- `mpc.currentSequence.events` makes and changes events (`CreateNoteEvent`, `SetNote`,
+  `DeleteEvent`, `GetSize`…) but has nothing that reads a note back.
+- **Pad releases reach the script.** For a pad mapped to the script the MPC calls
+  `HandleMIDINoteOff` when the Push's pad is let go (56 presses, 56 releases counted;
+  none came as a note-on with velocity 0).
+
 ## Performance budget
 
-Each native call costs roughly one audio block (~2.9 ms); issuing more than ~32 per
-tick can stall the screen. The script batches LED refreshes to stay under budget;
-property reads are free. Keep this in mind for any Phase 2 customisation.
+Each native call costs roughly one audio block (~2.9 ms), and the MPC's screen waits for
+it (a script runs on the program's main thread: see the pads section above); issuing
+more than ~32 per tick can stall the screen. The script batches LED refreshes to stay
+under budget; property reads are free. Keep this in mind for any Phase 2 customisation.
 
 ## Confirmed on the MPC XL (2026-12-07)
 

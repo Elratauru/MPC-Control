@@ -23,7 +23,10 @@ Where the facts come from:
 | Themes | 🟡 Twenty-one looks ([pictures](images/push-2-themes/all.png)), chosen by the script's `theme` (the Setup button, or `settings.txt`). Drawn and checked as pictures; not yet looked at on the Push |
 | Saving a theme | 🟡 The script can't write `settings.txt`, so on Setup it logs `push2: @display save theme=<id>` and the helper rewrites that one line of the file. Seen on the MPC XL (2026-12-09): after Setup was used, `settings.txt` held `theme = arc`. Whether the Push then comes back in that theme is not reported |
 | A menu | 🟡 While the script offers a choice (Add Track's track types) the screen shows it instead: each choice over the upper button that takes it, the title and how to leave across the middle. The script names everything (`"page":"menu"`, `"menu":{"title":…,"hint":…,"items":[…]}`), so a new menu needs no change to the helper. Drawn and checked as pictures (`testdata/menu.json`); not yet looked at on the Push |
-| A list | 🟡 A menu may carry a list, which is drawn in the middle with a margin each side (`testdata/presets.json`, `testdata/plugins.json`). Either the script gives the names (`"list":{"rows":[…],"at":2}`: a plugin's presets, the chosen one marked), or it names a list on the MPC's own screen (`"mirror":"plugins"`, or `"files"` for the Browser's) and the helper shows that part of the MPC's screen: see [The MPC's screen on the Push](#the-mpcs-screen-on-the-push). Drawn and checked as pictures, the second from a picture of the MPC XL's screen; not yet looked at on the Push |
+| A list | 🟡 A menu may carry a list, which is drawn in the middle with a margin each side (`testdata/presets.json`, `testdata/plugins.json`). The script gives the names (`"list":{"rows":[…],"at":2}`: the MPC's instruments, a plugin's presets, a folder's files; the chosen one marked). Drawn and checked as pictures; the plugin list was used on the Push (MPC Live III, 2026-12-11), how it looks there is not reported. Until 2026-12-11 a list could also be a picture of a part of the MPC's own screen: see [No picture of the MPC's screen](#no-picture-of-the-mpcs-screen) |
+| The MPC's folders | 🟡 The helper lists a folder of the MPC's drives when the script's Browse page asks for it: see [The folders of the MPC's drives](#the-folders-of-the-mpcs-drives). Tested on the Mac with folders made for the tests, and `push2-helper browse` run on both MPCs (2026-12-11) |
+| What is played | 🟡 The helper hears the Push's pads, as it does to play the keys, and names what is held under the tempo: notes for keys, the MPC's pad for a drum pad (`"bank"` in the state says which bank). See [What is played](#what-is-played). Drawn and checked as pictures; not yet looked at on the Push |
+| The MPC's instruments | 🟡 The helper lists them from the MPC's disk for the script's plugin page: see [The list of instruments](#the-list-of-instruments). Seen on the MPC Live III and the MPC XL (2026-12-11): 39 and 42 instruments found in under 0.2 s, and the script read the list from inside the MPC software |
 | The scale page | 🟡 While the script's scale page is open the screen shows it instead ([pictures](images/push-2-themes/all-scale.png)): the twelve roots by their buttons, the scale and its notes, the layout and row spacing, the neighbouring scales. The key is saved as the theme is (`save root=`, `scale=`, `layout=`, `rows=`). Drawn and checked as pictures; not yet looked at on the Push |
 | Building | ✅ Go, cross-compiled on the Mac (`GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build`): one static file, nothing needed from the MPC |
 | Installing | ✅ `install.sh` copies the built program (`push2-helper`) and `push2-helper.sh` beside the script, checks both copies byte for byte, and starts the helper as a service in place of any that is running; `--uninstall` stops and removes it. Run from macOS on the MPC XL (2026-12-10), also with an older helper still running from `/tmp`: that one was stopped first; `--uninstall` run there too. The script's library, `push2-helper.so`, is copied and checked the same way. `install.ps1` does the same and has not been run |
@@ -35,34 +38,104 @@ Where the facts come from:
 documented frame header and pixel data can leave the Push unusable. The helper has one
 function that sends, and it sends exactly those.
 
-### The MPC's screen on the Push
+### No picture of the MPC's screen
 
-The MPC gives a script no list of its plugins: the names exist on the MPC's own screen
-only, and so do the Browser's files. So while the script works the MPC's list of
-plugins (the script's "Choosing a plugin") or its Browser ("Browse"), the helper reads the
-MPC's screen and shows the chosen row, with the row above and below, in the middle of the
-Push's display (`mirror.go`, `screen_linux.go`).
+Until 2026-12-11 the helper could read the MPC's own screen (from the kernel's display
+driver, read-only) and show a part of it on the Push: first the MPC's list of plugins,
+then the Browser's list of files, because a script is given neither list. It was taken
+out. The picture came out upside down on an MPC Live III, whose screen is built in the
+other way round from the MPC XL's; it depended on where one MPC OS draws each list; and
+the row shown did not always follow the one chosen. Both lists are now the Push's own,
+made from what is on the MPC's disk (the next two sections), and the helper no longer
+opens the display driver at all.
 
-- **How it is read.** From the kernel's display driver (DRM, `/dev/dri/card0`): which
-  picture the screen's plane shows now, and that picture's memory, mapped read-only for
-  the moment of the copy. `/dev/fb0` is there but empty. Seen on the MPC XL
-  (2026-12-10) with a test program, while the MPC software ran on undisturbed: one plane
-  shows a picture of 800 × 1280, four bytes a pixel (blue, green, red, unused), which is
-  the upright 1280 × 800 screen turned a quarter turn clockwise.
-- **It only reads.** Nothing is drawn on the MPC's screen and no display setting is
-  touched. The MPC software stays the display's master; should the helper ever be the
-  first to open the display, it gives the master's place straight back.
-- **When.** Only while the script's state says `"mirror"`, about eight times a second.
-  Each look reads one column of the picture in eight (under 1 ms on the MPC XL); the
-  whole band is read (about 10 ms) and scaled (about 12 ms) only when those have changed,
-  and only then is the Push's display redrawn.
-- **Where the list is** is written down in the helper (`screenLists`): the rows of the
-  MPC's "New Plugin" window as MPC OS 3.10.1 draws them on the XL (x 211 to 1157, 70
-  pixels a row, the chosen row light on dark), and the Browser's list of files (x 426 to
-  1268, y 301 to 737, 65 pixels a row). Both were read from the MPC XL's screen with
-  `push2-helper mirror` and came out upright, with the chosen row in the middle. The chosen row is found by its colour
-  differing from the list's ground. A screen with another layout is refused, not
-  misread, and the page then says "The list is on the MPC's screen".
+What was learnt, in case it is wanted again: the screen's plane shows a picture of
+800 × 1280, four bytes a pixel (blue, green, red, unused), which is the upright
+1280 × 800 screen turned a quarter turn clockwise on the MPC XL and anticlockwise on the
+MPC Live III. Nothing in the picture or the driver says which; the model's name in
+`/proc/device-tree/model` does. `/dev/fb0` is there but empty.
+
+### The list of instruments
+
+The MPC gives a script no list of its plugins either, but they are on its disk
+(`plugins.go`):
+
+- **Where.** Each plugin is a folder, `<maker> - MPC - <name>` (or `- Qubiq -`), in
+  `/usr/share/Akai/Content/Synths` (with the MPC's software), `/synths/Synths` (the MPC's
+  own drive) or `Synths` on a drive that is plugged in (`/media/*/Synths`). Its presets
+  are files in `Presets/`, numbered in the MPC's order: `0000-Awakening.xpl`.
+- **What a preset file says.** It is XML, and its first lines name the plugin:
+  `<PLUGIN name="Hype" format="MPC" category="Synth" manufacturer="AIR Music Technology"
+  … isInstrument="1" … numInputs="0" …/>`.
+- **What is listed.** A plugin whose first preset file calls it an instrument and gives it
+  no audio inputs (the effect AIR Pitch Shifter is called an instrument in its files, with
+  two inputs). The parts of the drum synth (`DrumSynth:Kick`…) are left out: they belong
+  to drum tracks, and the MPC's own list for a plugin track leaves them out too. A plugin
+  found in two places is listed once.
+- **How the script gets it.** The helper writes `/tmp/push2-plugins.lua`, Lua that returns
+  `{ { name = "Hype", maker = "AIR Music Technology", path = "/synths/…/0000-Almighty.xpl" }, … }`
+  by name, at its start and again every two minutes if the folders hold something else.
+  The script reads that with `loadfile` (given nothing to call) when its plugin page
+  opens, and of each entry takes only a name and a path that ends in `.xpl`.
+- **How a plugin is chosen.** The script calls `mpc.project.Load(path)` with the chosen
+  plugin's preset file, and the MPC puts that plugin on the current track
+  ([what was seen](mpc-controller-scripts.md#working-the-mpcs-own-screen-mpc-xl-2026-12-10)).
+- **It only reads.** The folders and files are listed and the first 4 KB of one preset
+  file per plugin is read. Nothing there is written.
+
+### The folders of the MPC's drives
+
+A script can hand the MPC a file to load, but it can't list a folder. So the script's
+Browse page asks the helper (`browse.go`):
+
+- **The question** is in the script's state while the page is open:
+  `"browse":{"id":1234,"path":"/media/Drive/Kits"}`. The path `""` asks for the places
+  Browse starts from. Each new question has a new id.
+- **The answer** is `/tmp/push2-browse.lua`, written in one step, as Lua, because
+  `loadfile` is the one way a script can read a file:
+  `return { id = 1234, path = "/media/Drive/Kits", name = "Kits", parent = "/media/Drive", entries = { { name = "Old", dir = true }, { name = "Kick.wav" }, … } }`.
+  The script reads it about ten times a second until the id is its question's, for at
+  most two seconds, and gives the file nothing to call.
+- **The places** are `/nvme` ("Internal"), each folder in `/media` (the drives, by their
+  own names), `/synths` ("Factory content") and `/usr/share/Akai/SME0/Factory Tracks`
+  ("Factory tracks"); a place this MPC doesn't have is left out. Only these and what is
+  inside them are ever listed. Asked for anything else (`/etc`, a path with `..` that
+  leads out, a link on a drive that leads out), the helper answers with the list of
+  places.
+- **What is listed.** Folders first, then files, each by name. Only files the script can
+  load are named (samples, plugin presets, tracks and programs: `browseKinds`); not
+  projects. Dot files and `System Volume Information` are left out. At most 1000 entries,
+  with `more = true` when there were more.
+- **It only reads folders.** No file is opened and nothing is written to a drive. A
+  folder is listed when it is asked for, not ahead of time, and apart from the drawing, so
+  a slow drive can't hold the display up.
+- **What the script does with it.** It takes names and nothing else: a file's path is
+  always the listed folder's path and the file's name, and a file is handed to the MPC
+  (`mpc.project.Load`) only if its name ends in one of the kinds the script knows,
+  whatever the answer says. See "Browse" in `push2.lua`, and
+  [what Load does](mpc-controller-scripts.md#loading-a-file-mpc-live-iii-2026-12-11).
+
+### What is played
+
+The helper hears the Push's pads itself, to play the keys
+([The helper as a MIDI keyboard](#the-helper-as-a-midi-keyboard)). The same hearing tells
+it which pads are down in any layout, and the display names them under the tempo, in
+place of the line that says what the pads are:
+
+- **Keys:** the note each held pad plays, from the table the script gives the keyboard
+  (`"play"`), spelled as the scale is, lowest first: `C1 E1 G1`.
+- **Drum pads:** the MPC's pad, `A05`: the bank from the script's state (`"bank"`, 0 for
+  A) and the pad's number among the sixteen, from the bottom left.
+- **Session:** nothing.
+
+The names are bright while the pads are held and stay, dimmer, for a second and a half
+after the last one is let go (a chord let go a finger at a time stays whole). The pads'
+lights for held keys are the script's work, not the helper's.
+
+Notes that the MPC plays from a sequence or a clip are not named on the display: neither
+the helper nor the script is told about them. The script does light a drum pad while a
+sequence plays it, by asking the MPC how its own pads are lit
+([how, and what it costs](mpc-controller-scripts.md#the-mpcs-pads-and-what-they-tell-a-script-mpc-live-iii-2026-12-11)).
 
 ## The helper
 
@@ -74,7 +147,8 @@ Push's display (`mirror.go`, `screen_linux.go`).
 | `push2-helper render -png OUT -state FILE [-theme NAME] [-banner] [-glitch N]` | On any computer: draws a state file (`testdata/*.json`) into a picture |
 | `push2-helper themes -out DIR -state FILE` | One picture per theme and `all.png` with all of them (`<theme>-scale.png` and `all-scale.png` for a state with the scale page open). `docs/images/push-2-themes/` is made with `testdata/volume.json` and `testdata/scale.json` |
 | `push2-helper testpattern` | On the MPC: colour bars, to check the display itself |
-| `push2-helper mirror -png OUT` | On the MPC: reads the MPC's screen once and writes the part a list page would show (see [The MPC's screen on the Push](#the-mpcs-screen-on-the-push)), to check that it can be read |
+| `push2-helper browse [-path FOLDER]` | On the MPC: prints a folder as the script's Browse page is given it, or without `-path` the places Browse starts from (see [The folders of the MPC's drives](#the-folders-of-the-mpcs-drives)) |
+| `push2-helper plugins` | On the MPC: prints the list of instruments as the script is given it (see [The list of instruments](#the-list-of-instruments)), to check what is found |
 
 ```
 controllers/push-2/helper/build.sh                               # build it for the MPC
@@ -129,11 +203,17 @@ After a power-on something has to run `sh push2-helper.sh start`. What can:
 
 **Following the log.** The helper first reads the last 5000 lines of the journal to find
 the current state, noting where they end (`journalctl --show-cursor`), then follows from
-exactly there (`--after-cursor`). Only a `save` line read in the second step is acted on,
-so starting the helper never replays an old choice of theme into `settings.txt`.
+exactly there (`--after-cursor`). A `save` line read while following is acted on. One
+from the past is acted on only if it is newer than `settings.txt`: before it follows,
+the helper asks the journal for what came since the file was last written
+(`--since=@<the file's time>`), and saves the requests it finds there. Those were made
+while no helper was running, or just before one was stopped. An older request is left
+alone, so starting the helper never replays an old choice over a file that the
+installer or an edit by hand has changed since; with no file at all nothing is replayed.
+(The journal is kept in memory, so this reaches back to the last power-on at most.)
 
-**Saving.** The helper saves only what it knows: `theme`, `root`, `scale`, `layout` and
-`rows`, each with a value from a fixed list (a scale: any plain word, so that a scale
+**Saving.** The helper saves only what it knows: `theme`, `root`, `scale`, `layout`,
+`rows` and `octave`, each with a value from a fixed list (a scale: any plain word, so that a scale
 added to the script needs no change here). It writes them as `key = "value"`, replacing
 that key's line and keeping every other line of the file. Requests are collected and
 written together once two seconds have passed without a new one (the Swing encoder asks
@@ -289,8 +369,9 @@ Seen on the MPC XL (2026-12-10): the MPC software connected to "Push 2 Keys" at 
 helper's port was connected to the Push's beside the MPC's, and the time file was
 written. **Not yet heard:** the notes themselves, played from the Push. The state changes
 travel through the log, so a change of scale reaches the helper a moment (tens of
-milliseconds) after the script. The keyboard could play below C1 and above D♯7 and the
-script could light held pads now; neither is done yet.
+milliseconds) after the script. The keyboard could play below C1 and above D♯7; that is
+not done yet. Held keys are lit by the script and named on the display since 2026-12-11
+([What is played](#what-is-played)).
 
 ## What to try first
 

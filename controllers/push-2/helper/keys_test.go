@@ -159,3 +159,43 @@ func TestKeyboardTime(t *testing.T) {
 		t.Errorf("left behind: %v", left)
 	}
 }
+
+func TestKeymapHearsWhatIsPlayed(t *testing.T) {
+	k := newKeymap()
+	clock := time.Unix(1000, 0)
+	k.now = func() time.Time { return clock }
+	heardIs := func(what string, held bool, pads ...int) {
+		t.Helper()
+		if h := k.heardNow(); h.held != held || !reflect.DeepEqual(h.pads, pads) {
+			t.Errorf("%s: heard %+v, want %v held %v", what, h, pads, held)
+		}
+	}
+	heardIs("nothing yet", false)
+
+	// The pads are heard whatever they play: here they play nothing at all.
+	played(k, on(9, 100), on(3, 100))
+	heardIs("two pads down, lowest first", true, 3, 9)
+	played(k, on(3, 90)) // again, without a release in between
+	heardIs("a pad is down once", true, 3, 9)
+	played(k, off(3))
+	heardIs("one let go", true, 9)
+	played(k, on(9, 0))
+	heardIs("both up: the chord stays named for a moment", false, 3, 9)
+	clock = clock.Add(heardFor - time.Millisecond)
+	heardIs("just before the moment is over", false, 3, 9)
+	clock = clock.Add(time.Millisecond)
+	heardIs("and after it", false)
+
+	// A new press after silence starts again.
+	played(k, on(20, 100), off(20), on(21, 100))
+	heardIs("only what is down now", true, 21)
+	played(k, off(21))
+	heardIs("what was pressed since the silence", false, 21)
+
+	// An encoder's touch and another channel are not pads; the Push going away lets go of all.
+	played(k, midiMsg{kind: noteOn, number: 5, value: 127}, midiMsg{kind: noteOn, channel: 1, number: 40, value: 127})
+	heardIs("not pads", false, 21)
+	played(k, on(1, 100), on(2, 100))
+	k.releaseAll(func(midiMsg) {})
+	heardIs("the Push is gone: nothing is down", false, 1, 2)
+}

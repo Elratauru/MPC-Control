@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -82,7 +83,7 @@ func (l *logState) line(text string) *State {
 
 // A setting the script asks the helper to save, because a script can't write a file: a line
 // "push2: @display save <key>=<value>" in the log, written when the theme (Setup) or the keys
-// (the scale page) are changed on the Push.
+// (the scale page, the Octave keys) are changed on the Push.
 type setting struct{ key, value string }
 
 func oneOf(values ...string) func(string) bool {
@@ -91,13 +92,15 @@ func oneOf(values ...string) func(string) bool {
 
 // savable is what the helper saves, and what each may be. Roots, layouts and rows are as the
 // script writes them (scale_test.go checks the lists against push2.lua); a scale is only
-// checked for being a plain word, so that a scale added to the script needs nothing here.
+// checked for being a plain word, so that a scale added to the script needs nothing here. The
+// octave is how many octaves the keys are moved by, which the script keeps between -1 and 2.
 var savable = map[string]func(string) bool{
 	"theme":  knownTheme,
 	"root":   oneOf("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"),
 	"scale":  regexp.MustCompile(`^[a-z][a-z0-9]{0,31}$`).MatchString,
 	"layout": oneOf(keyLayouts...),
 	"rows":   oneOf(keyRows...),
+	"octave": oneOf("-1", "0", "1", "2"),
 }
 
 var (
@@ -139,12 +142,32 @@ func journal(each func(line string), args ...string) error {
 	return cmd.Wait()
 }
 
-// followLog reads the MPC software's log in two steps. First the recent past, so that a helper
-// started late still finds the current state: only the state it ends in is passed on, and a
-// request to save in it is not acted on (it was, when it was new). Then everything after that
-// point as it is written, where a request to save is passed on. If journalctl can't be run or
-// stops, both steps start again.
-func followLog(states chan<- *State, saves chan<- setting) {
+// missedSaves passes on the requests to save that the log has had since the settings file was
+// last written: the helper wasn't running when they were made, or was stopped before it wrote
+// them. A request from before that is left alone: either it was saved then, or the file has
+// been changed since by the installer or by hand, which counts for more. So is every request
+// when there is no file, which may have been taken away to go back to the defaults. (A request
+// from the very second the file was written may be passed on again: it was the last thing
+// saved, and saving it again changes nothing.) read is journal.
+func missedSaves(settingsPath string, saves chan<- setting, read func(each func(line string), args ...string) error) error {
+	info, err := os.Stat(settingsPath)
+	if err != nil {
+		return nil
+	}
+	return read(func(line string) {
+		if sv, ok := saveRequest(line); ok {
+			saves <- sv
+		}
+	}, "--since=@"+strconv.FormatInt(info.ModTime().Unix(), 10), "-n", "5000")
+}
+
+// followLog reads the MPC software's log in three steps. First the recent past, so that a
+// helper started late still finds the current state: only the state it ends in is passed on.
+// Then the requests to save that nobody acted on (missedSaves; settingsPath is the file they
+// are saved in, "" for none). Then everything after the first step's last line as it is
+// written, where a request to save is passed on. If journalctl can't be run or stops, all three
+// start again.
+func followLog(states chan<- *State, saves chan<- setting, settingsPath string) {
 	for {
 		var (
 			l      logState
@@ -161,6 +184,11 @@ func followLog(states chan<- *State, saves chan<- setting) {
 		if err == nil {
 			if last != nil {
 				states <- last
+			}
+			if settingsPath != "" {
+				if err := missedSaves(settingsPath, saves, journal); err != nil {
+					fmt.Println("log:", err)
+				}
 			}
 			from := []string{"-f", "-n", "0"} // an empty log has no cursor
 			if cursor != "" {

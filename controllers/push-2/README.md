@@ -16,7 +16,8 @@ choosing **Ableton Push 2**.
 - **The Push's display is drawn by a helper program** on the MPC. The installer copies
   it beside the script and starts it, and the script asks for it again each time it finds
   the Push, also after a power-on, so there is nothing to do by hand (how:
-  [Known gaps](#known-gaps)). Without it the display stays dark and everything else works.
+  [Known gaps](#known-gaps)). It also plays the keys and finds the MPC's instruments for
+  the plugin list. Without it the display stays dark and the rest works.
   When you change a mode on the Push, the MPC's own screen shows a short message as
   well, for example "Push 2: encoders Pan".
 - Needs the MPC's **clip workflow** (the Clip Matrix). If every pad turns red when you
@@ -73,6 +74,19 @@ it: it hears the pads and sends the MPC the note each one stands for. So the key
 the current track as any keyboard does, and the MPC's own **Pad Perform** setting (which
 changes what the MPC's pads play) makes no difference to them.
 
+**What you play is shown.** A key you hold turns green, on every pad that has the same
+note. Under the tempo, the display names what is held: the notes for keys (`C1 E1 G1`),
+the MPC's pad for a drum pad (`A05`). The names stay for a moment after you let go.
+
+**So are the drum pads a sequence plays.** In the drum layout, while the MPC plays, a pad
+turns green for as long as the sequence sounds it. Most hits show, not all, and a pad's
+first hit after Play can be missed: the MPC doesn't tell the Push what it plays, so the
+Push keeps asking how the MPC's own pads are lit, a few pads at a time. Asking slows the
+MPC's own screen a little while it plays (see [Known gaps](#known-gaps)); to leave it
+out, put `playbackLights = off` in
+[`settings.txt`](#themes-and-the-play-colour). Notes a sequence plays on a keys track
+are not shown.
+
 **Layout** switches between keys and drum pads by hand. The choice lasts until you
 change track.
 
@@ -119,11 +133,11 @@ Hungarian Minor, Double Harmonic, Hirajoshi, In-Sen, Spanish 8-Tone, Chromatic.
 **Octave ▲ ▼** move the pads by an octave. The bottom-left pad is always the root (C in
 the Piano layout); each is lit only while there is somewhere to go.
 
-**The key is remembered** in `settings.txt` (see
+**The key and the octave are remembered** in `settings.txt` (see
 [Themes and the play colour](#themes-and-the-play-colour)), saved by the display helper
 a couple of seconds after your last change. It is one setting for the whole Push, not
-one per track or project: the MPC gives a script nowhere to keep those. The octave is
-not remembered. Without the helper running the key lasts until the Push is unplugged.
+one per track or project: the MPC gives a script nowhere to keep those. If the helper
+isn't running, see [what happens to a choice](#themes-and-the-play-colour) then.
 
 Two limits, both from how a script has to play notes (through the MPC's own 64 pads):
 
@@ -175,7 +189,7 @@ so they always start from the parameter's current value: nothing jumps.
 |---|---|---|
 | **Play** | Play / stop. Green while playing | Play from the start |
 | **Record** | Record. Blinks when primed, red while recording | Overdub (orange) |
-| **Metronome** | Metronome on / off | |
+| **Metronome** | Metronome on / off | The count-in before a recording, on / off. The MPC's screen says which; the key's light stays the metronome's |
 | **Tap Tempo** | Tap the tempo | |
 | **Quantize** | The MPC's quantise (TC) on / off | |
 | **Double Loop** | Loop on / off for the current sequence | |
@@ -188,7 +202,7 @@ so they always start from the parameter's current value: nothing jumps.
 
 | Key | Does | With Shift |
 |---|---|---|
-| **Browse** | [The MPC's Browser, worked from the Push](#browsing-files): move through files and folders, play one, load one. Browse again goes back to the screen the MPC showed before | |
+| **Browse** | [The MPC's files, as a list on the Push](#browsing-files): move through folders, load a sample, a kit or a preset. Browse again leaves | The MPC's own Browser, on the MPC's screen |
 | **Mix** | Channel Mixer | Pad Mixer |
 | **Clip** | Clip Matrix | Grid (the clip's notes) |
 | **Device** | Track Edit (the track's instrument) | |
@@ -214,41 +228,91 @@ key holds the MPC's button. They have no Shift layer.
 **Add Track → Plugin** makes a plugin track and goes straight on; **Add Device** does the
 same for the plugin track you are on.
 
-1. **The plugin.** The MPC opens its own list of plugins on its screen, and the Push's
-   display shows the part of that list around the chosen row (it is the MPC's picture, so
-   it looks like the MPC, not like the theme). Turn the **Swing** encoder, any of the eight
-   encoders, or press the **Up / Down** arrows to move through it. The buttons above the
-   display are **Type** and **Maker** (the MPC's two ways of sorting the list), **Close**
-   (leave the track's plugin as it is) and **Select**.
+1. **The plugin.** The Push's display lists the MPC's instruments by name, in the look of
+   your theme, the chosen one in the middle. Turn the **Swing** encoder, any of the eight
+   encoders, or press the **Up / Down** arrows to move through the list; **Previous** and
+   **Next** step through it too. **Select** puts the chosen plugin on the track, **Close**
+   leaves the track's plugin as it is.
 2. **The preset.** After Select the display lists the plugin's presets, the current one in
    the middle. The same encoders and arrows step through them, and so do **Previous** and
    **Next**; each one is loaded as you reach it, so you can play it at once. **Plugin**
    goes back to the list of plugins, **Done** leaves.
 
-Add Track or Add Device again, Scale, or one of the screen keys leaves at any point (and
-closes the MPC's list).
-The script works the MPC's list the way a hand would (it touches the PLUGIN field on the
-MPC's Main screen and turns the MPC's data dial), so the MPC's screen changes to Main
-while you choose, and it will not start while another window is open on the MPC.
+Add Track or Add Device again, Scale, or one of the screen keys leaves at any point.
+
+Nothing happens on the MPC's own screen while you choose: no window opens there, and you
+can go on using it. The list is the instruments installed on your MPC, on its own drive
+and on a drive that is plugged in, in alphabetical order. The program that draws the
+Push's display finds them; without it (see [Troubleshooting](#troubleshooting)) the Push
+goes straight to the presets.
 
 ### Browsing files
 
-**Browse** shows the MPC's Browser on the MPC and, on the Push's display, the part of its
-list around the chosen file or folder, as the MPC draws it (names and dates).
+**Browse** lists the MPC's files on the Push's display, in the look of your theme, the
+chosen name in the middle. A folder's name ends in `/`. The MPC's own screen stays as it
+is. The list starts at the places there are: **Internal** (the MPC's own drive), each
+drive plugged in, **Factory content** and **Factory tracks**. Next time, Browse opens in
+the folder you were in.
 
 | On the Push | Does |
 |---|---|
-| **Swing** encoder, the eight encoders, **Up / Down** | Move through the list |
-| **Open / Load** (upper button 8) | Opens the chosen folder, or loads the chosen file, as the MPC's OPEN / LOAD button does |
-| **Folder up** (upper button 1), **Left** arrow | Back to the folder above |
-| **Play** (upper button 2) | Plays the chosen sample |
-| **Close** (upper button 7), **Browse** again | Leaves, and the MPC goes back to the screen it showed before |
+| **Swing** encoder, the eight encoders, **Up / Down**, **Previous / Next** (upper buttons 2, 3) | Move through the list |
+| Upper button 8 on a folder: **Open**. Also the **Right** arrow | Goes into the folder |
+| Upper button 8 on a file: **Load**, or **Load to track** | Loads the file into the project (see below). The page stays open, so you can load several |
+| **Preview** (upper button 5): off / on, bright while on | Plays each sample the list rests on, on a drum pad, before you keep it (see [Preview](#preview)) |
+| **Folder up** (upper button 1), **Left** arrow | Back to the folder above, and from a place to the list of places |
+| **Close** (upper button 7), **Browse** again | Leaves |
 
-Which place the Browser looks in (Places, Content, Expansions, the numbered shortcuts),
-the search and the file-type filters are chosen on the MPC's screen: the Push moves
-through whatever list is showing. If the MPC asks something when a file is loaded (a
-project, for instance), answer on the MPC: the Push presses nothing while a window is
-open there.
+Each arrow key is lit while it has somewhere to go: **Up / Down** while there is a name
+above or below, **Left** inside a folder, **Right** on a folder. (The lists of plugins
+and presets light Up / Down the same way.)
+
+What loading does depends on the file:
+
+| File | What the MPC does with it |
+|---|---|
+| A sample (`.wav`, `.aif`, `.aiff`, `.mp3`, `.flac`, `.ogg`) | **On a drum track: puts it on the pad you hit last**, in place of what was there (the MPC's screen names the pad). On a plugin track: adds it to the project's samples only. Other kinds of track were not tried |
+| A kit, track or program (`.xtd`, `.xty`, `.xtp`, `.xtk`, `.xtm`, `.xta`, `.xtc`, `.xpm`) | **Replaces the instrument of the current track** with it. The button says **Load to track** for these |
+| A plugin preset (`.xpl`) | Puts that plugin, with the preset, on the current track, which must be a plugin track |
+
+Only folders and these kinds of file are listed. **Projects are not**: loading one
+replaces the project that is open, and that is left to the MPC's own Browser, which
+asks first. For that, and for the MPC's search and filters, **Shift + Browse** shows the
+MPC's own Browser on the MPC's screen.
+
+#### Preview
+
+With **Preview** on, a sample you stop on in the list is played, about a third of a
+second after the list comes to rest. It needs a **drum track** as the current track,
+and it plays on **the pad you hit last**: hit the pad you want to fill, then browse.
+
+The MPC has no way to play a file for the Push, so the preview borrows that pad. The
+sample is loaded onto it, the pad is pressed, and when you move on or leave the page the
+load is undone and the pad has its own sample back. The last button reads **Keep** while
+a preview is on the pad: press it and the sample stays there.
+
+What follows from that:
+
+- The MPC's screen names each load ("Loaded … onto Pad A06") and each undo, and it
+  stalls for about a third of a second at each preview.
+- A sample the project already has is not previewed (the MPC's screen says so): undoing
+  its load would take it off the pads that play it. **Load** still loads it.
+- The undo is only done while the preview is still the last thing done on the MPC. If
+  you change something else meanwhile, the sample stays on the pad and the MPC's screen
+  says so; the MPC's Undo takes it off.
+- Nothing is previewed while the MPC records, or while a window is open on its screen.
+- A sample that is still sounding when you move on is cut off if the MPC is stopped
+  (the Push presses the MPC's Stop twice, which silences everything). While a sequence
+  plays it is left to ring out.
+- If the pad you hit last is in another pad bank than the one showing, the sample is
+  loaded there but not played.
+- Previews use the MPC's undo history: anything you had undone can no longer be redone
+  after one.
+- Preview goes back to off each time the Push is plugged in.
+
+If a window is open on the MPC, the Push loads nothing until it is closed. The list comes
+from the program that draws the Push's display; without it, Browse shows the MPC's own
+Browser instead.
 
 **A dark key is an unused key.** Convert, Accent and Fixed Length have nothing behind
 them (MPC OS 3.10.1 gives a script no way to switch fixed-length recording; Accent was
@@ -313,6 +377,8 @@ root = "D"
 scale = "dorian"
 layout = "inkey"
 rows = "fourths"
+octave = "1"
+playbackLights = off
 ```
 
 | Line | May be |
@@ -321,15 +387,19 @@ rows = "fourths"
 | `scale` | a scale's name in small letters without spaces: `major`, `minor`, `dorian`, `harmonicminor`, `minorpentatonic`, `halfwhole`, `phrygiandominant`, `spanish`… |
 | `layout` | `inkey`, `chromatic`, `piano` |
 | `rows` | `fourths`, `thirds`, `sequential` |
+| `octave` | `-1`, `0` (the default), `1` or `2`: how many octaves the keys start above where they start by themselves. One that is too low or too high for the root is brought back in |
+| `playbackLights` | `on` (the default) or `off`: whether a drum pad turns green while a sequence plays it |
 
 A line that is left out, or that the script can't make sense of, gives the default (the
 script's log names what it didn't understand).
 
 Three ways to change it:
 
-- **On the Push:** Setup for the theme, the scale page for the key. The display helper
-  saves them to `settings.txt`. Without the helper running, the choice lasts until the
-  Push is unplugged.
+- **On the Push:** Setup for the theme, the scale page for the key, Octave ▲ ▼ for the
+  octave. The display helper saves them to `settings.txt`. If the helper isn't running
+  at that moment, the Push keeps the choice through an unplug and replug, and the helper
+  saves it when it next starts. What is lost is a choice the helper never got to save
+  before the MPC was switched off or its software restarted.
 - **With the installer:** `./install.sh --theme neon --play-colour FF8800 mpc-xl.local`
   (Windows: `install.bat -Theme neon -PlayColour FF8800`). Either option can be given
   alone. Without them the installer leaves your settings alone, so reinstalling keeps
@@ -358,6 +428,17 @@ the MPC doesn't need restarting.
   Start the helper (run the installer again with `--no-restart`), then change the scale
   or press Session and Note. The journal says which way the keys are played:
   `push2: keys: played by the helper's keyboard` or `… through the MPC's pads`.
+- **Browse shows the MPC's own Browser instead of a list on the Push.** The display
+  helper isn't running or didn't answer within two seconds; the journal then has
+  `push2: buttons: Browse: no answer from the display helper`. Run the installer again
+  with `--no-restart` to start it. On the MPC,
+  `"/nvme/MPC Documents/Devices/Push 2/push2-helper" browse` prints the places it would
+  list, and with `-path <folder>` a folder.
+- **Add Track → Plugin or Add Device shows presets, but no list of plugins.** The display
+  helper isn't running, or hasn't listed the MPC's instruments yet: it leaves the list in
+  `/tmp/push2-plugins.lua` on the MPC, and its log
+  (`ssh root@<mpc> 'journalctl -u push2-helper | grep plugins'`) says how many it found.
+  Run the installer again with `--no-restart` to start it.
 - **The keys are silent.** Look for **Push 2 Keys** among the MPC's MIDI inputs
   (Preferences, MIDI / Sync): it must be allowed to play tracks, and the track must take
   its MIDI from all inputs or from that one.
@@ -384,8 +465,13 @@ the MPC doesn't need restarting.
 
   Everything else on the Push works without the display. See
   [`docs/push-2-display.md`](../../docs/push-2-display.md#starting-after-a-power-on).
-- **The lights' theme colours have not all been compared on a Push yet**, and a theme
-  chosen with Setup is only remembered while the display helper is running.
+- **The lights' theme colours have not all been compared on a Push yet.**
+- **A choice made on the Push while the display helper isn't running** (theme, key,
+  octave) is kept until the helper saves it, but not through a power-off or a restart of
+  the MPC software. New on 2026-12-12 and checked against a stand-in MPC only.
+- **Shift + Metronome (the count-in) is new** (2026-12-12): the MPC's functions for it
+  are there and the state was read on an MPC Live III, but nobody has pressed it yet.
+  The MPC has no way to tell a script when the count-in changes, so no light shows it.
 - **No chord pads.** A layout where each pad plays a triad was tried and taken out: it
   needs one Push pad to play three of the MPC's pads at once, and the MPC doesn't sound
   them together. (The MPC's own Pad Perform chords are still there on its pads.)
@@ -406,22 +492,63 @@ the MPC doesn't need restarting.
   call functions that are there, but Akai's own scripts don't use them and nobody has
   pressed the keys yet. Nothing deletes more than one clip; there is no key for deleting
   a track or a scene.
-- **Choosing a plugin and a preset is new.** Each step was tried on the MPC XL
-  (2026-12-10) from a test console: making the track, opening the MPC's list, moving
-  through it, Select and Close, reading the preset names, and reading the MPC's screen for
-  the Push's display. Used once from the Push since (same day): a plugin track was
-  made, another plugin selected and its presets stepped through, as the MPC's log and
-  screen showed; what the Push's display looked like meanwhile has not been reported.
-  The picture of the list is found by where the MPC XL draws it under MPC OS 3.10.1:
-  on another MPC or OS the Push's display may say "The list is on the MPC's screen"
-  instead, and everything else still works. **Type** and **Maker** are taken to be the
-  MPC's F1 and F2, from where they are on its screen.
-- **Browsing files is new**, and done as the plugin list is: the script works the MPC's
-  own Browser and the display shows a part of the MPC's screen. Moving through the list,
-  opening a folder, going up, and reading the list off the screen were each tried on the
-  MPC XL (2026-12-10) from a test console. **Loading a file and Play have not been tried**,
-  and nobody has used the page from the Push yet. The Browser's places, search and
-  filters are not on the Push.
+- **Choosing a plugin is new, and was changed on 2026-12-11.** It used to show a picture
+  of the MPC's own list, which came out upside down on an MPC Live III and did not always
+  follow the chosen row. Now the list is the Push's own. Tried on the MPC Live III that
+  day from a test console: the script read the list of 39 instruments, and loading a
+  built-in instrument (Hype) and one from a plugged-in drive (Nacht) each put that plugin
+  on the track with no window on the MPC. **Not yet done from the Push itself**, so what
+  the page looks like on the Push and how it feels to use are unreported. Known limits:
+  - Only instruments that have preset files on the MPC are listed. An instrument with
+    none would be missing: choose that one on the MPC.
+  - The list is in alphabetical order, not grouped by type or maker as the MPC's is.
+  - It doesn't mark which plugin the track has now (the MPC doesn't tell a script). It
+    opens at the plugin you chose last, or at the top.
+  - A plugin you haven't activated is listed too; what the MPC does when it is selected
+    has not been tried.
+  - The track gets the plugin with its first preset file, which is not always the preset
+    the MPC calls number one. The presets page follows whatever the MPC then reports.
+- **Choosing a preset** was used once from the Push (MPC XL, 2026-12-10): presets were
+  stepped through as the MPC's log and screen showed. Previous, Plugin and Done have not
+  been reported.
+- **Browsing files was rebuilt on 2026-12-11** as a list of the Push's own (it used to
+  show a picture of the MPC's Browser). **Nobody has used the new page from the Push
+  yet.** Tried on the MPC Live III that day, from a test console: loading a sample added
+  it to the project's samples, and loading a kit (`.xtd`) replaced the current track's
+  instrument, a plugin track becoming a drum track. Known limits:
+  - Of the kinds of file listed, only `.wav`, `.xtd` and `.xpl` have been loaded. The
+    others are the kinds the MPC's own Browser lists with them.
+  - No projects, no sequences, no search and no filters: use the MPC's own Browser
+    (Shift + Browse) for those.
+  - A sample goes onto the pad hit last only on a drum track (seen on the MPC Live III,
+    2026-12-12). On a plugin track it only joins the project's samples; keygroup, audio
+    and MIDI tracks were not tried.
+  - **Preview is new (2026-12-12) and has not been used from the Push yet.** Its steps
+    were tried one at a time on an MPC Live III from a test console, with factory
+    samples: the load onto the pad hit last, the press (the MPC's meters moved), the
+    undo, and Stop pressed twice to silence a sample. It works on drum tracks only, and
+    by borrowing a pad and the MPC's undo: see [Preview](#preview) for what that costs.
+    Not tried: a pad set to play only while held, very long or very large files, and
+    previewing while a sequence plays.
+  - A folder shows at most its first 1000 folders and files, and says when there are more.
+  - If the MPC can't load a file it may open a window of its own to say so. Close it
+    on the MPC.
+- **What a sequence plays is shown only in the drum layout, and not every hit.** The MPC
+  tells a script nothing about the notes it is playing. The only way found is to ask how
+  brightly the MPC lights one of its own pads, one pad at a time, and the MPC's screen
+  waits 2 to 3 ms for each answer. A drum hit is lit for only 35 to 100 ms. So the Push
+  asks about four pads every 25 ms, mostly those that were lit lately. Measured on the
+  MPC Live III with a six-pad pattern: about five hits in six showed, and the MPC's own
+  timers (its screen's meters and animations) ran about a third slower while it played.
+  Asking often enough to catch every hit slowed them to about a third. Only bank A's
+  pads were tried. `playbackLights = off` in `settings.txt` leaves all of this out.
+  - Notes played on a keys track are not shown: 64 pads are too many to ask about.
+    Sending the track's notes to a MIDI port of the Push's was tried too: a drum or
+    keygroup track can send its MIDI only to another track, not to a port (a plugin
+    track was not looked at).
+  - The display names only what you play on the Push, not what a sequence plays.
+  - A drum pad you hit yourself is named on the display, and lights green only while
+    the MPC plays.
 - **Add Device chooses the track's instrument plugin only.** Nothing was found that puts
   an insert effect on a track.
 - **Fixed Length, Convert and Accent do nothing.**

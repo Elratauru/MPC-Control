@@ -66,7 +66,7 @@ func TestSaveRequest(t *testing.T) {
 		t.Errorf("a theme should be saved, got %+v %v", sv, ok)
 	}
 	for _, c := range []setting{{"root", "C"}, {"root", "Bb"}, {"scale", "dorian"}, {"scale", "harmonicminor"},
-		{"layout", "inkey"}, {"layout", "piano"}, {"rows", "sequential"}} {
+		{"layout", "inkey"}, {"layout", "piano"}, {"rows", "sequential"}, {"octave", "-1"}, {"octave", "0"}, {"octave", "2"}} {
 		if sv, ok := saveRequest("push2: @display save " + c.key + "=" + c.value); !ok || sv != c {
 			t.Errorf("%s=%s should be saved, got %+v %v", c.key, c.value, sv, ok)
 		}
@@ -81,7 +81,10 @@ func TestSaveRequest(t *testing.T) {
 		"push2: @display save layout=wide",
 		"push2: @display save layout=chords",
 		"push2: @display save rows=fifths",
-		"push2: @display save octave=1",
+		"push2: @display save octave=3", // the script keeps it between -1 and 2
+		"push2: @display save octave=+1",
+		"push2: @display save octave=up",
+		"push2: @display save octave=1 os.exit()",
 		"push2: @display save theme=disco",      // not a theme
 		"push2: @display save playColour=green", // not something the helper saves
 		"push2: @display save theme=neon\"; os.exit()",
@@ -173,5 +176,65 @@ func TestSaver(t *testing.T) {
 	sv.add(setting{"theme", "neon"}, at(10000))
 	if written, _ := sv.flush(at(10001), true); written != "theme = neon" {
 		t.Errorf("a helper that stops should write at once, got %q", written)
+	}
+}
+
+// Requests to save that were logged while no helper was running: asked for from the log since
+// the settings file was last written, and passed on in the order they were made.
+func TestMissedSaves(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.txt")
+	var asked [][]string
+	read := func(each func(string), args ...string) error {
+		asked = append(asked, args)
+		for _, line := range []string{
+			"push2: @display save theme=neon",
+			`push2: @display status "theme":"neon"`,
+			"push2: @display save octave=1",
+			"push2: @display save theme=disco", // not a theme: not passed on
+			"push2: @display save theme=arc",
+		} {
+			each(line)
+		}
+		return nil
+	}
+	saves := make(chan setting, 8)
+	if err := missedSaves(path, saves, read); err != nil || len(asked) != 0 || len(saves) != 0 {
+		t.Fatalf("without a settings file the log must not be asked: %v, asked %v, %d passed on", err, asked, len(saves))
+	}
+	if err := os.WriteFile(path, []byte("theme = \"studio\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	written := time.Unix(1797038447, 500_000_000)
+	if err := os.Chtimes(path, written, written); err != nil {
+		t.Fatal(err)
+	}
+	if err := missedSaves(path, saves, read); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || len(asked[0]) != 3 || asked[0][0] != "--since=@1797038447" || asked[0][1] != "-n" || asked[0][2] != "5000" {
+		t.Errorf("the log should be asked for what came since the file was written, got %v", asked)
+	}
+	close(saves)
+	var got []setting
+	for sv := range saves {
+		got = append(got, sv)
+	}
+	want := []setting{{"theme", "neon"}, {"octave", "1"}, {"theme", "arc"}}
+	if len(got) != len(want) {
+		t.Fatalf("passed on %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("request %d: got %v, want %v", i, got[i], want[i])
+		}
+	}
+	// Taken together they leave the last choice of each: what the saver writes.
+	sv := saver{path: path}
+	now := time.Now()
+	for _, s := range got {
+		sv.add(s, now)
+	}
+	if said, err := sv.flush(now, true); err != nil || said != "theme = arc, octave = 1" {
+		t.Errorf("saved %q, %v", said, err)
 	}
 }

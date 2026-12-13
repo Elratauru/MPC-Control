@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/draw"
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // The screen is eight columns of 120 pixels, one under each encoder and between each pair of
@@ -83,6 +83,63 @@ func spelling(root int, notes []int) []string {
 // noteName is a note with its octave, as "D1" (C1 = 36).
 func noteName(names []string, note int) string {
 	return fmt.Sprintf("%s%d", names[mod12(note)], (note-mod12(note))/12-2)
+}
+
+// Played is what the display says is being played on the Push's pads: the names of the notes
+// (keys) or of the MPC's pads (drum pads), lowest first. Held: they are down now; otherwise they
+// were let go a moment ago. The helper's loop sets it for each picture (keys.go hears the pads).
+type Played struct {
+	Names []string
+	Held  bool
+}
+
+var playedNow Played
+
+// playedNames names the pads that were heard, by what the pads are in this state: in the keys
+// layout the note each plays, in the drum layout the MPC's pad ("A01", from the bottom left of
+// the sixteen), and in Session nothing.
+func playedNames(s *State, pads []int) []string {
+	var names []string
+	switch {
+	case s == nil:
+	case s.Pads == "keys" && s.Play != nil && len(s.Play.Notes) == padCount:
+		var notes []int
+		for _, pad := range pads {
+			if note := s.Play.Notes[pad]; note >= 0 && note <= 127 && !slices.Contains(notes, note) {
+				notes = append(notes, note)
+			}
+		}
+		slices.Sort(notes)
+		spelled := keyNames(s)
+		for _, note := range notes {
+			names = append(names, noteName(spelled, note))
+		}
+	case s.Pads == "drum":
+		bank := ""
+		if s.Bank != nil && *s.Bank >= 0 && *s.Bank < 26 {
+			bank = string(rune('A' + *s.Bank))
+		}
+		for _, pad := range pads {
+			if col, row := pad%8, pad/8; col < 4 && row < 4 {
+				names = append(names, fmt.Sprintf("%s%02d", bank, row*4+col+1))
+			}
+		}
+	}
+	return names
+}
+
+// played draws the names where the pads' own line is, brighter while they are held. False if
+// there is nothing to name.
+func (p *painter) played(x, width, top, bottom int) bool {
+	if len(playedNow.Names) == 0 {
+		return false
+	}
+	ink, st := p.t.Muted, uncased(p.t.label()) // as large as the names over the buttons
+	if playedNow.Held {
+		ink = p.t.Text
+	}
+	st.centred(p.img, ink, x, width, st.baseline(top, bottom), 4, strings.Join(playedNow.Names, " "))
+	return true
 }
 
 // keyNames is how the notes of the state's scale are spelled.
@@ -327,9 +384,12 @@ func (p *painter) scalePage() {
 	mid := float64(7*columnWidth + columnWidth/2)
 	arrow(img, mid, 34, 9, true, t.Muted)
 	arrow(img, mid, 115, 9, false, t.Muted)
-	// Between them: where the pads start, which the Octave buttons move.
-	uncased(small).centred(img, t.Muted, 6*columnWidth, 2*columnWidth, small.baseline(62, 92), 8,
-		small.shaped("Pads from ")+noteName(names, s.KeyBase))
+	// Between them: what is being played, or else where the pads start, which the Octave
+	// buttons move.
+	if !p.played(6*columnWidth, 2*columnWidth, 62, 92) {
+		uncased(small).centred(img, t.Muted, 6*columnWidth, 2*columnWidth, small.baseline(62, 92), 8,
+			small.shaped("Pads from ")+noteName(names, s.KeyBase))
+	}
 
 	if t.Dividers {
 		fill(img, 0, topHeight, displayWidth, topHeight+1, t.Faint)
@@ -347,7 +407,7 @@ func (p *painter) menuPage() {
 			p.text(label, t.Text, col*columnWidth, columnWidth, label.baseline(4, 26), 8, item)
 		}
 	}
-	if m.List != nil || m.Mirror != "" {
+	if m.List != nil {
 		p.listPage()
 		return
 	}
@@ -367,13 +427,8 @@ const (
 	listTop, listBottom = 34, 158
 )
 
-// mirrorBand is the part of the MPC's screen to show on a list page with Mirror, already the
-// size of the list (mirror.go); nil while there is none. The helper's loop sets it.
-var mirrorBand *image.RGBA
-
-// listPage is menuPage's picture for a menu with a list: the list in the middle, with the
-// chosen name in the centre. The script's own names are drawn here; the MPC's list of plugins
-// is the MPC's own picture of it.
+// listPage is menuPage's picture for a menu with a list: the script's names in the middle, with
+// the chosen one in the centre.
 func (p *painter) listPage() {
 	t, m, img := p.t, p.s.Menu, p.img
 	label, small := t.label(), t.small()
@@ -386,25 +441,21 @@ func (p *painter) listPage() {
 	if t.Dividers {
 		fill(img, 0, topHeight, displayWidth, topHeight+1, t.Faint)
 	}
+	if len(m.List.Rows) == 0 {
+		return
+	}
 	const width = listRight - listLeft
-	switch {
-	case m.List != nil && len(m.List.Rows) > 0:
-		names := uncased(label)
-		height := (listBottom - listTop) / len(m.List.Rows)
-		for i, name := range m.List.Rows {
-			y0 := listTop + i*height
-			y1 := y0 + height - 2
-			ink := t.Muted
-			if i == m.List.At {
-				p.block(listLeft, float64(y0), listRight, float64(y1), math.Min(t.Radius, 8), image.NewUniform(t.Accent))
-				ink = t.OnAccent
-			}
-			names.draw(img, ink, listLeft+14, names.baseline(y0, y1), names.fit(name, width-28))
+	names := uncased(label)
+	height := (listBottom - listTop) / len(m.List.Rows)
+	for i, name := range m.List.Rows {
+		y0 := listTop + i*height
+		y1 := y0 + height - 2
+		ink := t.Muted
+		if i == m.List.At {
+			p.block(listLeft, float64(y0), listRight, float64(y1), math.Min(t.Radius, 8), image.NewUniform(t.Accent))
+			ink = t.OnAccent
 		}
-	case m.Mirror != "" && mirrorBand != nil:
-		draw.Draw(img, image.Rect(listLeft, listTop, listRight, listBottom), mirrorBand, image.Point{}, draw.Src)
-	case m.Mirror != "":
-		small.centred(img, t.Muted, listLeft, width, small.baseline(84, 108), 8, "The list is on the MPC's screen")
+		names.draw(img, ink, listLeft+14, names.baseline(y0, y1), names.fit(name, width-28))
 	}
 }
 
@@ -443,7 +494,7 @@ func (p *painter) tab(st style, i, top int, label string, chosen bool) {
 }
 
 // status fills column 8 of the top strip: the tempo, with a sign while playing or recording,
-// and what the pads are.
+// and what the pads are, or what is being played on them.
 func (p *painter) status() {
 	t, s, st := p.t, p.s, p.t.tempo()
 	x := 7 * columnWidth
@@ -465,6 +516,9 @@ func (p *painter) status() {
 		st.draw(p.img, t.Play, at+sign+gap, y, tempo)
 	default:
 		st.draw(p.img, t.Text, x+(columnWidth-w)/2, y, tempo)
+	}
+	if p.played(x, columnWidth, 16, 29) { // in place of what the pads are
+		return
 	}
 	small := t.small()
 	pads := small.shaped(padLabels[s.Pads])

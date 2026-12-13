@@ -36,9 +36,9 @@ you install the ones you own.
   jump. The buttons under the display select, mute, solo, stop or arm tracks. Play,
   record, metronome, tap tempo, tempo, swing, quantise, loop, automation and undo have
   their own keys.
-- Other keys open the MPC's **screens** (Mix, Clip, Device, Browse, Master), add a
-  track of a chosen type, choose a **plugin and its preset**, **browse files**, and
-  make, copy or delete clips.
+- Other keys open the MPC's **screens** (Mix, Clip, Device, Master), add a track of a
+  chosen type, choose a **plugin and its preset**, **browse the MPC's files** and load
+  samples, kits and presets from a list on the Push, and make, copy or delete clips.
 - The **display** shows the tracks and their values in one of 21 **themes**. A small
   helper program on the MPC draws it and plays the keys; it is installed with the
   script and starts by itself.
@@ -234,6 +234,7 @@ the repo, so this is only for changing the helper.
 
 ```
 install.sh / install.bat / install.ps1   installers (macOS+Linux / Windows)
+CONTRIBUTING.md                          how to propose a change; what a pull request needs
 controllers/<controller>/                one folder per controller: apc-mini-mk2, push-2
   <script>.lua     the controller script (apcMiniMk2.lua, push2.lua)
   <script>.ini     its signed descriptor (ports + script + checksum)
@@ -277,13 +278,21 @@ docs/
 
 - The newer keys (Browse, choosing a plugin and preset, New, Duplicate, Delete, Repeat,
   User) are only partly confirmed on an MPC.
-- The keys cover C1 to D♯7, and held pads don't light. Drum mode covers the current
-  16-pad bank.
+- The keys cover C1 to D♯7. A held key lights and the display names it. Drum mode covers
+  the current 16-pad bank, and a drum pad lights while a sequence plays it (most hits, at
+  the cost of a slightly slower MPC screen while it plays; it can be switched off). Notes
+  a sequence plays on a keys track are not shown.
 - Fixed Length, Convert and Accent do nothing, and nothing puts an insert effect on a
   track.
 
+## Contributing
+
 Tried it on another MPC model, OS version, or on Linux/Windows? Please open an issue
 with what happened, so the compatibility table can be updated.
+
+Contributions come in through **pull requests**: see [`CONTRIBUTING.md`](CONTRIBUTING.md) for
+what one needs (the tests, re-signing an edited script, what was tried on an MPC) and
+for how to add a controller.
 
 ## Disclaimer
 

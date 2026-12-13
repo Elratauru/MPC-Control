@@ -253,6 +253,14 @@ function M.new(options)
   sequencer.Stop = function() called("Stop"); sequencer.Playing.value = false; end
   sequencer.Record = function() called("Record"); sequencer.RecordState.value = 1; end
   sequencer.Overdub = function() called("Overdub"); sequencer.OverdubState.value = 1; end
+  -- env.countIn is the count-in before a recording (on, as an MPC has it at first). There is no
+  -- property for it, as on MPC OS 3.10.1.
+  env.countIn = true;
+  sequencer.GetCountInEnable = function() return env.countIn; end
+  sequencer.SetCountInEnable = function(on)
+    assert(type(on) == "boolean", "SetCountInEnable(boolean)");
+    called("SetCountInEnable", on); env.countIn = on;
+  end
   local project = { BPM = prop("BPM", 120), GlobalAutomationFilterType = prop("GlobalAutomationFilterType", "Off") };
   project.AdvanceGlobalAutomationFilterType = function()
     local nextType = { Off = "Read", Read = "Write", Write = "Off" };
@@ -261,6 +269,29 @@ function M.new(options)
   local pads = {};
   for i = 0, 15 do pads[i] = strict("pads[" .. i .. "]", { Colour = prop("pad.Colour", 0) }); end
   pads.CurrentBank = prop("CurrentBank", 0);
+  -- How brightly the MPC lights a pad (1-64): env.padLight[pad], or 0.5 (a pad with a sound, at
+  -- rest). env.lightAsked lists the pads a script asked about.
+  env.padLight, env.lightAsked = {}, {};
+  pads.LightBrightness = function(pad)
+    assert(math.type(pad) == "integer" and pad >= 1 and pad <= 64, "LightBrightness(pad 1-64)");
+    env.lightAsked[#env.lightAsked + 1] = pad;
+    return env.padLight[pad] or 0.5;
+  end
+  -- The pad that was hit last (1-64, env.lastHit, from options.lastHit), and the pads a script
+  -- holds down (env.padsHeld, by their number in the bank).
+  env.lastHit, env.padsHeld = options.lastHit or 1, {};
+  pads.LastHitPad = function() return env.lastHit; end
+  pads.Press = function(pad, velocity)
+    assert(math.type(pad) == "integer" and pad >= 1 and pad <= 16, "Press(pad 1-16, velocity)");
+    assert(type(velocity) == "number" and velocity > 0 and velocity <= 1, "Press(pad, velocity 0-1)");
+    called("pads.Press", pad, velocity);
+    env.lastHit, env.padsHeld[pad] = pads.CurrentBank.value * 16 + pad, true;
+  end
+  pads.Release = function(pad)
+    assert(math.type(pad) == "integer" and pad >= 1 and pad <= 16, "Release(pad 1-16)");
+    called("pads.Release", pad);
+    env.padsHeld[pad] = nil;
+  end
   local qlinks = {};
   for i = 0, 15 do
     qlinks[i] = strict("qlinks[" .. i .. "]", { TargetName = prop("qlink.TargetName", "Q" .. (i + 1)),
@@ -281,11 +312,12 @@ function M.new(options)
   env.heldButtons = {};
   local surface = { pads = pads, qlinks = qlinks };
   for _, id in ipairs({ "noteRepeat", "fullLevel", "sixteenLevel", "sounds", "erase", "main", "menu", "browser",
-                        "trackMixer", "padMixer", "matrix", "grid", "programEdit" }) do
+                        "trackMixer", "padMixer", "matrix", "grid", "programEdit", "stop" }) do
     surface[id] = strict("controlSurface." .. id, {
       Hold = function() called(id .. ".Hold"); env.heldButtons[id] = true; end,
       Release = function() called(id .. ".Release"); env.heldButtons[id] = nil; end,
-      Press = function() called(id .. ".Press"); end });
+      Press = function() called(id .. ".Press"); end,
+      DoublePress = function() called(id .. ".DoublePress"); end });
   end
   -- The screens. RequestModeChange to a name that isn't in the list changes nothing.
   -- (The MPC gives a script no list of the names. The MPC XL took "Main Mode", "Browser",
@@ -316,6 +348,68 @@ function M.new(options)
   currentTrack.PrevPluginPreset = function() called("PrevPluginPreset"); setPreset(currentTrack.PluginPresetIndex.value - 1); end
   currentTrack.SetPluginPresetIndex = function(i) called("SetPluginPresetIndex", i); setPreset(i); end
 
+  -- mpc.project.Load: a preset file puts its plugin on the current track, if that is a plugin
+  -- track (env.plugin is then the plugin, and its presets start again). env.presetFiles says
+  -- which plugin each preset file on this MPC is for; any other path is refused (false), except
+  -- those in env.loads.
+  env.presetFiles = options.presetFiles or {
+    ["/usr/share/Akai/Content/Synths/AIR Music Technology - MPC - Bassline/Presets/000-Fat Sine.xpl"] = "Bassline",
+    ["/usr/share/Akai/Content/Synths/AIR Music Technology - MPC - Electric/Presets/000-Ballad EP.xpl"] = "Electric",
+    ["/synths/Synths/AIR Music Technology - MPC - Fabric/Presets/0000-Awakening.xpl"] = "Fabric",
+    ["/synths/Synths/AIR Music Technology - MPC - Hype/Presets/0000-Almighty.xpl"] = "Hype",
+    ["/synths/Synths/WayOutWare - MPC - Odyssey/Presets/000-Retro Lead.xpl"] = "Odyssey",
+  };
+  -- A sample, or a track or program file, is loaded if env.loads names its path (from
+  -- options.loads; by default the ones in env.folders below).
+  env.loads = options.loads or { ["/media/Card/kick.wav"] = true, ["/media/Card/Kits/Trap.xtd"] = true,
+                                 ["/media/Card/Kits/Snare.WAV"] = true };
+  -- The project's samples (env.samples: name -> true), the drum pads they are on (env.padSample:
+  -- pad 1-64 -> name) and the history of commands, as an MPC Live III had them on 2026-12-12.
+  -- Loading a sample adds it to the project; on a drum track it also goes onto the pad hit last,
+  -- and what was on that pad leaves the project unless another pad plays it. Each load is a
+  -- command. Undoing it takes the sample out of the project again, also when the project had
+  -- it before the load, and puts back what was on the pad. env:did() is anything else done on
+  -- the MPC that can be undone.
+  env.samples, env.padSample = {}, {};
+  env.commands, env.commandsDone, env.undoes = options.commands or 3, options.commands or 3, {};
+  local function did(undo)
+    env.commandsDone = env.commandsDone + 1;
+    env.commands = env.commandsDone;
+    env.undoes[env.commandsDone] = undo;
+  end
+  function env:did() did(nil); end
+  local function loadSample(name)
+    local pad = currentTrack.Type.value == "Drum" and env.lastHit or nil;
+    local was = pad and env.padSample[pad];
+    env.samples[name] = true;
+    if pad then
+      env.padSample[pad] = name;
+      local used = false;
+      for _, other in pairs(env.padSample) do used = used or other == was; end
+      if was and not used then env.samples[was] = nil; end
+    end
+    did(function()
+      env.samples[name] = nil;
+      if pad then env.padSample[pad] = was; end
+      if was then env.samples[was] = true; end
+    end);
+  end
+  local SAMPLE_ENDINGS = { wav = true, aif = true, aiff = true, mp3 = true, flac = true, ogg = true };
+  project.Load = function(path)
+    called("Load", path);
+    if env.loads[path] then
+      local file = path:match("([^/]+)$") or path;
+      local ending = file:match("%.(%w+)$");
+      if ending and SAMPLE_ENDINGS[ending:lower()] then loadSample((file:gsub("%.%w+$", ""))); end
+      return true;
+    end
+    local name = env.presetFiles[path];
+    if not name or currentTrack.Type.value ~= "Plugin" then return false; end
+    env.plugin = name;
+    setPreset(0);
+    return true;
+  end
+
   -- The MPC's list of plugins (its "New Plugin" window), as a script can work it. A touch on
   -- the PLUGIN field of the Main screen and a press of the data dial open it; turning the dial
   -- moves through env.plugins (env.pluginRow); F5 selects that one (env.plugin; its presets
@@ -325,10 +419,6 @@ function M.new(options)
   env.plugins = options.plugins or { "Cloud Supply", "Duets", "Electric", "Fabric", "Feel It" };
   env.plugin, env.pluginRow, env.strayPresses = "Fabric", 4, 0;
   local function listOpen() return engineMode.CurrentPopup.value == "New Plugin"; end
-  -- The Browser: there the dial moves through the files (env.fileRow), and the F keys and the
-  -- cursor keys are the Browser's own, as long as no window is over it.
-  env.fileRow = 0;
-  local function inBrowser() return engineMode.CurrentMode.value == "Browser" and engineMode.CurrentPopup.value == "No Popup"; end
   local function stray() env.strayPresses = env.strayPresses + 1; end
   local tui = strict("mpc.tui", {
     MouseDown = function(x, y) called("MouseDown", x, y); end,
@@ -349,14 +439,12 @@ function M.new(options)
     end,
     Twist = function(steps)
       called("dataDial.Twist", steps);
-      if inBrowser() then env.fileRow = env.fileRow + steps; return; end
       if not listOpen() then stray(); return; end
       env.pluginRow = math.max(1, math.min(#env.plugins, env.pluginRow + steps));
     end });
   for i = 1, 6 do
     surface["fKey" .. i] = strict("controlSurface.fKey" .. i, { Press = function()
       called("fKey" .. i .. ".Press");
-      if inBrowser() then return; end
       if not listOpen() then stray(); return; end
       if i == 4 or i == 5 then
         local row = env.pluginRow;
@@ -372,7 +460,7 @@ function M.new(options)
   for _, id in ipairs({ "cursorLeft", "cursorRight" }) do
     surface[id] = strict("controlSurface." .. id, { Press = function()
       called(id .. ".Press");
-      if not inBrowser() then stray(); end
+      stray();
     end });
   end
 
@@ -404,7 +492,24 @@ function M.new(options)
       currentTrack = strict("currentTrack", currentTrack) }),
     sequencer = strict("mpc.sequencer", sequencer),
     project = strict("mpc.project", project),
-    commandManager = strict("mpc.commandManager", { Undo = function() called("Undo"); end, Redo = function() called("Redo"); end }),
+    commandManager = strict("mpc.commandManager", {
+      Undo = function()
+        called("Undo");
+        if env.commandsDone < 1 then return; end
+        local undo = env.undoes[env.commandsDone];
+        env.commandsDone = env.commandsDone - 1;
+        if undo then undo(); end
+      end,
+      Redo = function() called("Redo"); end,
+      NumCommands = function() return env.commands; end,
+      CanUndo = function() return env.commandsDone > 0; end,
+      CanRedo = function() return env.commandsDone < env.commands; end }),
+    samples = strict("mpc.samples", { GetSampleNames = function()
+      local names = {};
+      for name in pairs(env.samples) do names[#names + 1] = name; end
+      table.sort(names);
+      return names;
+    end }),
     clipMatrix = strict("mpc.clipMatrix", clipMatrix),
     engineMode = strict("mpc.engineMode", engineMode),
     controlSurface = strict("mpc.controlSurface", surface),
@@ -428,20 +533,82 @@ function M.new(options)
   -- folder with it. env.settings (from options.settings; a test may change it) is that file's
   -- text, nil for no file. env.loadfilePaths lists what was asked for.
   env.settings, env.loadfilePaths = options.settings, {};
-  env.probe = options.probe;
   -- env.keyboard is the time the display helper's keyboard last wrote into /tmp/push2-keys.lua,
   -- on env.now's clock (nil: no such file; from options.keyboard). Asking for it isn't listed.
   env.keyboard = options.keyboard;
+  -- env.pluginFile is the text of /tmp/push2-plugins.lua, the list of the MPC's instruments
+  -- that the display helper leaves for the script (nil: no such file; options.pluginFile, or
+  -- false there for none). By default it lists env.presetFiles, by name, as the helper would.
+  if options.pluginFile == nil then
+    local paths = {};
+    for path in pairs(env.presetFiles) do paths[#paths + 1] = path; end
+    table.sort(paths, function(a, b) return env.presetFiles[a]:lower() < env.presetFiles[b]:lower(); end);
+    local lines = { "return {" };
+    for _, path in ipairs(paths) do
+      lines[#lines + 1] = string.format("  { name = %q, maker = %q, path = %q },", env.presetFiles[path],
+                                        path:match("/([^/]-) %- MPC %- ") or "", path);
+    end
+    lines[#lines + 1] = "}";
+    env.pluginFile = table.concat(lines, "\n");
+  elseif options.pluginFile ~= false then
+    env.pluginFile = options.pluginFile;
+  end
+  -- /tmp/push2-browse.lua, where the display helper answers the Browse page's questions. The
+  -- helper is played here: asked through the display state ("browse": an id and a path), it
+  -- answers at once from env.folders (from options.folders): path -> { name =, parent =,
+  -- failed =, more =, entries = { "a folder/", "a file", { name =, dir =, path = } } }. A path
+  -- that isn't there is answered with the places, env.folders[""], as the helper does.
+  -- env.browseAsked lists the paths asked for. env.browseFile, if a test sets it, is the file's
+  -- text whatever was asked (false: no file, as without a helper).
+  env.folders = options.folders or {
+    [""] = { name = "Places", entries = { { name = "Internal", dir = true, path = "/nvme" },
+                                          { name = "Card", dir = true, path = "/media/Card" } } },
+    ["/nvme"] = { name = "Internal", parent = "", entries = {} },
+    ["/media/Card"] = { name = "Card", parent = "", entries = { "Kits/", "Synths/", "kick.wav", "missing.wav" } },
+    ["/media/Card/Kits"] = { name = "Kits", parent = "/media/Card", entries = { "Old/", "Snare.WAV", "Trap.xtd" } },
+    ["/media/Card/Synths"] = { name = "Synths", parent = "/media/Card", entries = { "Lead.xpl" } },
+    ["/media/Card/Kits/Old"] = { name = "Old", parent = "/media/Card/Kits", failed = "This folder can't be read", entries = {} },
+  };
+  env.browseAsked = {};
+  local function browseAnswer()
+    if env.browseFile ~= nil then return env.browseFile or nil; end
+    local id, path = (env.files["/tmp/push2-display.json"] or ""):match('"browse":{"id":(%d+),"path":"(.-)"}');
+    if not id then return nil; end
+    if env.browseAsked[#env.browseAsked] ~= id .. " " .. path then env.browseAsked[#env.browseAsked + 1] = id .. " " .. path; end
+    if not env.folders[path] then path = ""; end
+    local folder = env.folders[path];
+    local lines = { string.format("return { id = %s, path = %q, name = %q,", id, path, folder.name) };
+    if folder.parent then lines[#lines + 1] = string.format("parent = %q,", folder.parent); end
+    if folder.failed then lines[#lines + 1] = string.format("failed = %q,", folder.failed); end
+    if folder.more then lines[#lines + 1] = "more = true,"; end
+    lines[#lines + 1] = "entries = {";
+    for _, e in ipairs(folder.entries) do
+      if type(e) == "string" then
+        local dir = e:sub(-1) == "/";
+        lines[#lines + 1] = string.format("{ name = %q%s },", dir and e:sub(1, -2) or e, dir and ", dir = true" or "");
+      elseif type(e) == "table" then
+        lines[#lines + 1] = string.format("{ name = %q%s%s },", e.name, e.dir and ", dir = true" or "",
+                                          e.path and string.format(", path = %q", e.path) or "");
+      else
+        lines[#lines + 1] = tostring(e) .. ",";
+      end
+    end
+    lines[#lines + 1] = "} }";
+    return table.concat(lines, "\n");
+  end
   local function fakeLoadfile(path, mode, chunkEnv)
+    if tostring(path) == "/tmp/push2-browse.lua" then
+      local text = browseAnswer();
+      if text == nil then return nil, "cannot open " .. tostring(path); end
+      return load(text, "@" .. tostring(path), mode, chunkEnv);
+    end
+    if tostring(path) == "/tmp/push2-plugins.lua" then
+      if env.pluginFile == nil then return nil, "cannot open " .. tostring(path); end
+      return load(env.pluginFile, "@" .. tostring(path), mode, chunkEnv);
+    end
     if tostring(path) == "/tmp/push2-keys.lua" then
       if env.keyboard == nil then return nil, "cannot open " .. tostring(path); end
       return load("return " .. tostring(env.keyboard), "@" .. tostring(path), mode, chunkEnv);
-    end
-    -- env.probe is the text of a probe.lua beside the script (nil: no such file); asking for
-    -- it isn't listed, so that tests of the settings file count only that.
-    if tostring(path):find("/probe%.lua$") then
-      if env.probe == nil then return nil, "cannot open " .. tostring(path); end
-      return load(env.probe, "@" .. tostring(path), mode, chunkEnv);
     end
     env.loadfilePaths[#env.loadfilePaths + 1] = tostring(path);
     if env.settings == nil or not tostring(path):find("/settings%.txt$") then

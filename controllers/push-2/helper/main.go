@@ -1,7 +1,8 @@
 // push2-helper runs on the MPC, beside the MPC software, and draws on the Ableton Push 2's
 // display, which a controller script cannot reach. The Push 2 script writes what there is to
-// show to a file (see state.go); this program draws it. For one page it also reads the MPC's own
-// screen, to show a part of it on the Push (mirror.go).
+// show to a file (see state.go); this program draws it. It also plays the Push's keys (keys.go),
+// and lists the MPC's instruments (plugins.go) and the folders of its drives (browse.go) for the
+// script, which can't list a folder itself.
 //
 //	push2-helper run [-theme NAME] [-state FILE] [-settings FILE]
 //	                                                     draw the state on the display, until stopped
@@ -11,8 +12,11 @@
 //	                                                     (<theme>-scale.png and all-scale.png
 //	                                                     for a state with the scale page open)
 //	push2-helper testpattern [-seconds N]                colour bars, to check the display itself
-//	push2-helper mirror -png OUT [-list NAME]            the part of the MPC's screen that a list
-//	                                                     page would show now, into a PNG (on the MPC)
+//	push2-helper plugins                                 the MPC's instruments, as the script is
+//	                                                     given them (on the MPC)
+//	push2-helper browse [-path FOLDER]                   a folder of the MPC's, as the script's
+//	                                                     Browse page is given it; without -path,
+//	                                                     the places Browse starts from (on the MPC)
 //
 // -theme picks the look whatever the script asks for; without it the script's theme is used.
 // -settings is the script's settings.txt, where run saves the theme and the keys chosen on the
@@ -29,6 +33,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -49,7 +54,7 @@ func main() {
 	named := flags.Bool("banner", false, "render: with the theme's name across the picture, as shown when it changes")
 	glitched := flags.Int64("glitch", 0, "render: glitched, as some themes are now and then; the number picks which glitch")
 	seconds := flags.Int("seconds", 20, "testpattern: how long to show it")
-	list := flags.String("list", "plugins", "mirror: which list on the MPC's screen")
+	folder := flags.String("path", "", "browse: the folder to list; without it, the places Browse starts from")
 	flags.Parse(os.Args[2:])
 
 	if *theme != "" && !knownTheme(*theme) {
@@ -66,8 +71,10 @@ func main() {
 		err = renderThemes(*state, *dir)
 	case "testpattern":
 		err = testPattern(time.Duration(*seconds) * time.Second)
-	case "mirror":
-		err = mirrorPNG(*list, *out)
+	case "plugins":
+		err = printPlugins()
+	case "browse":
+		err = printFolder(*folder)
 	default:
 		usage()
 	}
@@ -81,7 +88,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: push2-helper run [-theme NAME] [-state FILE] [-settings FILE] |")
 	fmt.Fprintln(os.Stderr, "       render -png OUT [-theme NAME] [-banner] [-glitch N] [-state FILE] |")
 	fmt.Fprintln(os.Stderr, "       themes -out DIR [-state FILE] | testpattern [-seconds N] |")
-	fmt.Fprintln(os.Stderr, "       mirror -png OUT [-list NAME]")
+	fmt.Fprintln(os.Stderr, "       plugins | browse [-path FOLDER]")
 	os.Exit(2)
 }
 
@@ -113,7 +120,7 @@ func run(statePath, theme, settingsPath string) error {
 	states := make(chan *State, 16)
 	saves := make(chan setting, 4)
 	go watchFile(statePath, pollEvery, states)
-	go followLog(states, saves)
+	go followLog(states, saves, settingsPath)
 	fmt.Println("reading", statePath, "and the MPC software's log")
 
 	var (
@@ -129,10 +136,14 @@ func run(statePath, theme, settingsPath string) error {
 		glitches = newGlitcher(time.Now().UnixNano())
 		started  = time.Now()
 		moveAt   time.Time         // a theme whose figures move: when its next picture is due
-		mirrored mirror            // the part of the MPC's own screen a page shows (mirror.go)
 		played   = startKeyboard() // the keys, as a MIDI keyboard on the MPC (keys.go)
+		naming   Played            // what is being played on the pads, as the picture has it
 	)
 	defer played.stop()
+	listing := make(chan struct{}) // the list of the MPC's instruments, kept for the script (plugins.go)
+	go keepPlugins(listing)
+	defer close(listing)
+	folders := startBrowser(listing) // the folders the script's Browse page asks for (browse.go)
 	save := func(force bool) {
 		if written, err := settings.flush(time.Now(), force); err != nil {
 			fmt.Println("settings:", err)
@@ -164,6 +175,7 @@ func run(statePath, theme, settingsPath string) error {
 			}
 			state, dirty = s, true
 			played.set(s)
+			folders.set(s)
 			continue // take everything that is waiting before drawing
 		case sv := <-saves:
 			if settingsPath != "" {
@@ -175,9 +187,6 @@ func run(statePath, theme, settingsPath string) error {
 		save(false)
 		if !named.IsZero() && time.Now().After(named) {
 			named, dirty = time.Time{}, true
-		}
-		if mirrored.look(state, time.Now()) {
-			dirty = true
 		}
 		if state == nil || !state.Alive {
 			if d != nil {
@@ -199,6 +208,12 @@ func run(statePath, theme, settingsPath string) error {
 			fmt.Println("display:", d.path)
 			lastErr, dirty = "", true
 		}
+		if h := played.heard(); true {
+			names := playedNames(state, h.pads)
+			if held := h.held && len(names) > 0; held != naming.Held || !slices.Equal(names, naming.Names) {
+				naming, dirty = Played{names, held}, true
+			}
+		}
 		look := themeFor(state, theme)
 		glitching, redraw := glitches.step(time.Now(), look.Glitch)
 		if redraw || (look.Wobble && !time.Now().Before(moveAt)) {
@@ -207,7 +222,7 @@ func run(statePath, theme, settingsPath string) error {
 		if dirty || time.Since(lastSent) >= resendEvery {
 			if dirty {
 				began := time.Now()
-				frameTime = began.Sub(started).Seconds()
+				frameTime, playedNow = began.Sub(started).Seconds(), naming
 				img := picture(state, look, !named.IsZero())
 				if glitching {
 					glitch(img, glitches.rng, look)
@@ -276,28 +291,6 @@ func renderPNG(statePath, out, theme string, named bool, glitched int64) error {
 	if glitched != 0 {
 		glitch(img, newGlitcher(glitched).rng, look)
 	}
-	return writePNG(out, img)
-}
-
-// mirrorPNG reads the MPC's screen once, as a list page with Mirror does, and writes what the
-// page would show: to check on an MPC that the screen can be read and where the list is.
-func mirrorPNG(list, out string) error {
-	if out == "" {
-		return fmt.Errorf("mirror needs -png OUT")
-	}
-	began := time.Now()
-	band, sum, err := readBand(screenLists[list], 0)
-	if err != nil {
-		return err
-	}
-	read := time.Now()
-	img := scaleBand(band)
-	scaled := time.Now()
-	if _, _, err := readBand(screenLists[list], sum); err != nil {
-		return err
-	}
-	ms := func(d time.Duration) string { return d.Round(100 * time.Microsecond).String() }
-	fmt.Printf("read in %s, scaled in %s; looked at again in %s\n", ms(read.Sub(began)), ms(scaled.Sub(read)), ms(time.Since(scaled)))
 	return writePNG(out, img)
 }
 

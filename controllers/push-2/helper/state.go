@@ -22,6 +22,8 @@ type State struct {
 	Rows      string   `json:"rows"`     // how far apart its rows are: fourths, thirds, sequential
 	Scale     *Scale   `json:"scale"`    // the keys' scale; nil from a script without scales
 	Play      *Play    `json:"play"`     // what the helper's keyboard plays for each pad (keys.go); nil: nothing
+	Bank      *int     `json:"bank"`     // the MPC's pad bank the drum pads play, 0 for A; nil: not said
+	Browse    *Browse  `json:"browse"`   // the folder the script's Browse page asks for (browse.go); nil: none
 	BPM       *float64 `json:"bpm"`
 	Playing   bool     `json:"playing"`
 	Recording bool     `json:"recording"`
@@ -34,15 +36,13 @@ type State struct {
 // script names everything, so that a new menu needs nothing here.
 //
 // A menu with a list is drawn as a list page (render.go, listPage): the names the script gives
-// (List: a plugin's presets), or a part of the MPC's own screen (Mirror: the MPC's list of
-// plugins, whose names a script is not given; mirror.go).
+// (the MPC's instruments, a plugin's presets, a folder's files).
 type Menu struct {
-	Title  string   `json:"title"`
-	Hint   string   `json:"hint"`   // how to leave it; on a list page, what the list is of (the track)
-	Items  []string `json:"items"`  // by upper button, left to right; "" (or null) for a button without one
-	Mirror string   `json:"mirror"` // the list on the MPC's screen to show: "plugins"
-	Side   []string `json:"side"`   // a list page's right margin, line by line: what turns the list
-	List   *List    `json:"list"`
+	Title string   `json:"title"`
+	Hint  string   `json:"hint"`  // how to leave it; on a list page, what the list is of (the track)
+	Items []string `json:"items"` // by upper button, left to right; "" (or null) for a button without one
+	Side  []string `json:"side"`  // a list page's right margin, line by line: what turns the list
+	List  *List    `json:"list"`
 }
 
 // List is a few names of a longer list, around the chosen one.
